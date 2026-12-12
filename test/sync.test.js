@@ -1,0 +1,137 @@
+/** Operations (ops.js) and live sync between devices (sync.js) against an in-memory server. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parse, toJSON, writeStroke } from '../src/model.js';
+import { snapshot, diff, apply } from '../src/ops.js';
+import { liveLink } from '../src/sync.js';
+
+const stroke = (id, x = 10, c = 0) => ({ id, c, w: 2.6, p: [x, 10, 0.5, x + 50, 20, 0.5] });
+const ids = (pages) => pages.map((pg) => `${pg.id}:${pg.strokes.map((s) => s.id).join(',')}`).join(' ');
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+test('diff finds added, edited, removed strokes and page changes; apply replays them', () => {
+  const pages = parse('');
+  pages[0].strokes.push(stroke('a'), stroke('b'));
+  const snap = snapshot(pages);
+  const copy = parse(toJSON(pages));
+  pages[0].strokes = pages[0].strokes.filter((s) => s.id !== 'a');
+  pages[0].strokes[0] = { ...pages[0].strokes[0], p: [1, 1, 0.5], c: 2 };
+  pages.push({ id: 'p2', h: 720, strokes: [stroke('c')] });
+  const ops = diff(snap, pages);
+  assert.deepEqual(ops.map((o) => o.t), ['pages', 'del', 'set', 'add']);
+  apply(copy, ops);
+  assert.equal(ids(copy), ids(pages));
+  assert.deepEqual(copy[0].strokes[0].p, [1, 1, 0.5]);
+  assert.deepEqual(diff(snapshot(pages), pages), []);
+});
+
+test('operations from two devices commute: both strokes survive in either order', () => {
+  const one = [{ t: 'add', page: 'p1', strokes: [writeStroke(stroke('x'))] }];
+  const two = [{ t: 'add', page: 'p1', strokes: [writeStroke(stroke('y'))] }];
+  const a = apply(apply(parse(''), one), two);
+  const b = apply(apply(parse(''), two), one);
+  assert.deepEqual(new Set(a[0].strokes.map((s) => s.id)), new Set(b[0].strokes.map((s) => s.id)));
+  assert.equal(a[0].strokes.length, 2);
+});
+
+/** The server side of the protocol, in memory; `down` makes every request fail. */
+function server() {
+  const s = { doc: null, version: 0, log: [], waiters: new Set(), down: false };
+  const respond = (status, body) => ({ status, ok: status < 300, json: async () => body });
+  s.fetch = async (url, { method = 'GET', body, signal } = {}) => {
+    if (s.down) throw new Error('offline');
+    const u = new URL(url, 'http://x/');
+    if (method === 'POST') {
+      const { client, ops } = JSON.parse(body);
+      const pages = s.doc ? s.doc.pages : parse('').map((pg) => ({ id: pg.id, h: pg.h, strokes: [] }));
+      apply(pages, ops, { read: (r) => r });
+      s.doc = { ink: 1, pages };
+      s.version++;
+      s.log.push({ version: s.version, client, ops });
+      for (const w of s.waiters) w();
+      return respond(200, { version: s.version });
+    }
+    if (!u.searchParams.has('since')) return respond(200, { version: s.version, doc: s.doc });
+    const since = Number(u.searchParams.get('since'));
+    const client = u.searchParams.get('client');
+    for (;;) {
+      const ops = s.log.filter((e) => e.version > since && e.client !== client).flatMap((e) => e.ops);
+      if (ops.length || s.version > since) return respond(200, { version: s.version, ops });
+      await new Promise((resolve, reject) => {
+        const w = () => {
+          s.waiters.delete(w);
+          resolve();
+        };
+        s.waiters.add(w);
+        signal?.addEventListener('abort', () => {
+          s.waiters.delete(w);
+          reject(new Error('aborted'));
+        });
+      });
+    }
+  };
+  return s;
+}
+
+/** Just enough of a pad for the link: pages, change events, setPages, applyRemote. */
+function fakePad(pages = parse('')) {
+  const listeners = new Set();
+  const pad = {
+    pages,
+    onChange: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
+    setPages(next) {
+      pad.pages = next;
+      for (const fn of listeners) fn({ remote: true });
+    },
+    applyRemote(ops) {
+      apply(pad.pages, ops);
+      for (const fn of listeners) fn({ remote: true });
+    },
+    draw(s, page = 0) {
+      pad.pages[page].strokes.push(s);
+      for (const fn of listeners) fn({ remote: false });
+    },
+  };
+  return pad;
+}
+
+test('a stroke drawn on one device shows up on the other, and the server keeps both', async () => {
+  const srv = server();
+  const tablet = fakePad();
+  const laptop = fakePad();
+  const a = liveLink(tablet, { url: 'http://x/doc', fetch: srv.fetch });
+  const b = liveLink(laptop, { url: 'http://x/doc', fetch: srv.fetch });
+  await Promise.all([a.ready, b.ready]);
+  tablet.draw(stroke('t1'));
+  await tick(150);
+  assert.equal(ids(laptop.pages), 'p1:t1');
+  laptop.draw(stroke('l1', 200));
+  await tick(150);
+  assert.equal(ids(tablet.pages), 'p1:t1,l1');
+  assert.deepEqual(srv.doc.pages[0].strokes.map((s) => s.id), ['t1', 'l1']);
+  a.close();
+  b.close();
+});
+
+test('ink drawn offline is kept in the cache and sent once the server answers', async () => {
+  const srv = server();
+  srv.down = true;
+  let record = null;
+  const cache = { load: () => record, save: (r) => (record = r) };
+  const pad = fakePad();
+  const link = liveLink(pad, { url: 'http://x/doc', fetch: srv.fetch, cache });
+  await tick(20);
+  pad.draw(stroke('off'));
+  await tick(100);
+  assert.equal(srv.doc, null);
+  link.close();
+  // later, online: a new page load starts from the cache and sends what was drawn
+  srv.down = false;
+  const again = fakePad();
+  const link2 = liveLink(again, { url: 'http://x/doc', fetch: srv.fetch, cache });
+  await link2.ready;
+  await tick(150);
+  assert.deepEqual(srv.doc.pages[0].strokes.map((s) => s.id), ['off']);
+  assert.equal(ids(again.pages), 'p1:off');
+  link2.close();
+});

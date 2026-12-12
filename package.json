@@ -1,0 +1,17 @@
+{
+  "name": "@somebody32x2/ink",
+  "version": "1.0.0",
+  "description": "Handwriting on pages for the web: a small ink file format, a pen-first pad (pressure, palm rejection, lasso, zoom) and live sync between devices. Plain ES modules, no dependencies.",
+  "type": "module",
+  "exports": {
+    "./model.js": "./src/model.js",
+    "./ops.js": "./src/ops.js",
+    "./pad.js": "./src/pad.js",
+    "./sync.js": "./src/sync.js",
+    "./styles.js": "./src/styles.js"
+  },
+  "files": ["src"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test test/" },
+  "license": "MIT"
+}
