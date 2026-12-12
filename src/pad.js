@@ -9,6 +9,7 @@
  *       prefsKey: localStorage key for this device's choices (default 'ink.prefs'): { pen, finger, color, size,
  *         hlColor, hlSize, sheet }
  *       onFull(on): full screen was entered or left
+ *       history: full screen adds a history entry, so Back leaves it (default true; false when the host routes Back)
  *   pad.node              toolbar + pages + 'Add a page' (inject the styles once with injectStyles(), styles.js)
  *   pad.pages             the live pages (read; change them only through the pad)
  *   pad.hasInk            any stroke on any page
@@ -128,7 +129,7 @@ export function penSeen(prefsKey = 'ink.prefs') {
   }
 }
 
-export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null } = {}) {
+export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true } = {}) {
   const readPrefs = () => {
     try {
       return JSON.parse(localStorage.getItem(prefsKey) ?? '{}') ?? {};
@@ -1044,12 +1045,14 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       overflowBefore = document.documentElement.style.overflow;
       document.documentElement.style.overflow = 'hidden';
       // Back (a phone's, a browser's) leaves full screen instead of the page
-      history.pushState({ inkPad: true }, '');
-      addEventListener('popstate', onPop);
+      if (useHistory) {
+        history.pushState({ inkPad: true }, '');
+        addEventListener('popstate', onPop);
+      }
       zoom = fullZoom;
     } else {
       removeEventListener('popstate', onPop);
-      if (!fromHistory && history.state?.inkPad) history.back();
+      if (useHistory && !fromHistory && history.state?.inkPad) history.back();
       document.documentElement.style.overflow = overflowBefore;
       if (marker.parentNode) marker.replaceWith(node);
       else node.remove();

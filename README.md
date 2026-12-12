@@ -106,7 +106,7 @@ overrides them:
 | --- | --- |
 | `--ink-bg` | behind the pages in full screen |
 | `--ink-surface` | a sheet |
-| `--ink-fg`, `--ink-strong`, `--ink-muted`, `--ink-faint` | text and icons |
+| `--ink-fg`, `--ink-emph`, `--ink-muted`, `--ink-faint` | text and icons |
 | `--ink-line`, `--ink-line-strong` | borders and rulings |
 | `--ink-accent`, `--ink-accent-bg` | the selected tool, the lasso |
 | `--ink-c0` … `--ink-c4` | the palette |

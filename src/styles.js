@@ -10,7 +10,7 @@
  */
 export const css = `
 :where(.ink) {
-  --ink-bg: #fbfbfa; --ink-surface: #ffffff; --ink-fg: #2f3437; --ink-strong: #111111; --ink-muted: #787774;
+  --ink-bg: #fbfbfa; --ink-surface: #ffffff; --ink-fg: #2f3437; --ink-emph: #111111; --ink-muted: #787774;
   --ink-faint: #a5a39e; --ink-line: #eaeaea; --ink-line-strong: #dcdad5; --ink-accent: #1f6c9f; --ink-accent-bg: #e1f3fe;
   --ink-shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.08); --ink-radius: 8px;
   --ink-font: system-ui, sans-serif; --ink-mono: ui-monospace, monospace;
@@ -18,7 +18,7 @@ export const css = `
 }
 @media (prefers-color-scheme: dark) {
   :where(.ink) {
-    --ink-bg: #0c0c0b; --ink-surface: #141413; --ink-fg: #d9d8d4; --ink-strong: #f3f2ee; --ink-muted: #8e8c87;
+    --ink-bg: #0c0c0b; --ink-surface: #141413; --ink-fg: #d9d8d4; --ink-emph: #f3f2ee; --ink-muted: #8e8c87;
     --ink-faint: #5f5e5a; --ink-line: #262624; --ink-line-strong: #34332f; --ink-accent: #7cc0ef; --ink-accent-bg: #10283a;
     --ink-c0: #ecebe7; --ink-c1: #7cc0ef; --ink-c2: #f08a85; --ink-c3: #8fcf94; --ink-c4: #f0c04a;
   }
@@ -37,7 +37,7 @@ export const css = `
 .ink-btn:disabled { opacity: 0.35; cursor: default; }
 .ink-btn:focus-visible { outline: 2px solid var(--ink-accent); outline-offset: 2px; }
 .ink-icon { min-width: 40px; padding: 0; color: var(--ink-muted); border-color: var(--ink-line); }
-.ink-primary { background: var(--ink-strong); color: var(--ink-surface); }
+.ink-primary { background: var(--ink-emph); color: var(--ink-surface); }
 .ink-quiet { color: var(--ink-muted); padding: 0 10px; }
 .ink-ico { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ink-btn.ink-tool[aria-pressed='true'] { background: var(--ink-accent-bg); color: var(--ink-accent); border-color: transparent; }
@@ -98,7 +98,7 @@ export const css = `
   padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
 }
 .ink.is-full .ink-head { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px 8px; border-bottom: 1px solid var(--ink-line); }
-.ink-prompt { flex: 1; min-width: 0; max-height: 26vh; overflow-y: auto; font-size: 1rem; line-height: 1.5; color: var(--ink-strong); }
+.ink-prompt { flex: 1; min-width: 0; max-height: 26vh; overflow-y: auto; font-size: 1rem; line-height: 1.5; color: var(--ink-emph); }
 .ink-prompt-empty { flex: 1; }
 .ink.is-full .ink-bar { padding: 6px 16px; border-bottom: 1px solid var(--ink-line); }
 /* every touch is the pad's own here (pan, pinch, draw) */
