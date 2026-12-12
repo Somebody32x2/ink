@@ -44,8 +44,10 @@ pad.onChange(() => save(stringify(pad.pages)));
 - **Export:** `pad.images({ max })` gives PNGs on white, cropped to the ink, with tall pages cut between lines of
   writing (sized for vision models). `pad.svg()` gives SVG.
 
-Android WebView drops the stylus side button. A host app can turn touches made with the button held into
-`TOOL_TYPE_ERASER` events, which reach the pad as the eraser end.
+Android WebView drops the stylus side button from touches. The pad still sees it while the pen hovers (and
+through the `contextmenu` a press fires), so pressing the button over the page and then writing erases that
+stroke. A host app can do better by turning touches made with the button held into `TOOL_TYPE_ERASER` events,
+which reach the pad as the eraser end.
 
 ## File format, version 1
 

@@ -38,7 +38,8 @@
  * line, which follows the pen until it lifts. Undo / redo (Ctrl+Z, Ctrl+Shift+Z) cover every change made here. A
  * page grows as the writing nears its bottom. Keys in full screen: P pen, H highlighter, E eraser, L lasso.
  *
- * Android WebView note: it drops the stylus side button; a host app can rewrite such touches to TOOL_TYPE_ERASER,
+ * Android WebView note: it drops the stylus side button from touches; the pad sees it while the pen hovers, so a
+ * press over the page arms the next stroke as an eraser. A host app can rewrite such touches to TOOL_TYPE_ERASER,
  * which arrives here as the eraser end.
  */
 import {
@@ -601,6 +602,19 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   // ---- input ----
   const pressureOf = (e) => (e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5) : 0.5);
   const isEraseButton = (e) => e.button === 2 || e.button === 5 || (e.buttons & 2) !== 0 || (e.buttons & 32) !== 0;
+  // Android WebView (an app like Obsidian) drops the stylus side button from contact events, but a pen hovering
+  // with the button held reports buttons 1 at pressure 0, and a press can fire contextmenu. Either one arms the
+  // next stroke as an eraser (BUTTON_MS), so pressing the button over the page and then writing erases.
+  let buttonAt = -Infinity;
+  const BUTTON_MS = 1500;
+  const noteButton = (e) => {
+    if (e.pointerType === 'pen' && !active && (e.buttons & 1) && !e.pressure) buttonAt = e.timeStamp;
+  };
+  const takeButton = (e) => {
+    const armed = e.pointerType === 'pen' && e.timeStamp - buttonAt < BUTTON_MS;
+    buttonAt = -Infinity;
+    return armed;
+  };
   const unitsAt = (ev, rect) => [(ev.clientX - rect.left) / scale, (ev.clientY - rect.top) / scale];
 
   function onDown(e) {
@@ -652,7 +666,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     } catch {}
     const rect = v.node.getBoundingClientRect();
     const [x, y] = unitsAt(e, rect);
-    const erase = tool === 'eraser' || isEraseButton(e);
+    const erase = takeButton(e) || tool === 'eraser' || isEraseButton(e);
     const base = { id: e.pointerId, type, page: v.page, view: v, rect, at: [x, y], start: [x, y] };
     if (!erase && sel) {
       if (e.target.closest('.ink-sel-handle') && sel.page === v.page) {
@@ -777,7 +791,10 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   }
 
   function onMove(e) {
-    if (e.pointerType === 'pen') notePen();
+    if (e.pointerType === 'pen') {
+      notePen();
+      noteButton(e);
+    }
     const f = fingers.get(e.pointerId);
     if (f) {
       const p = local(e);
@@ -1129,6 +1146,13 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   scroller.addEventListener('pointerup', onUp);
   scroller.addEventListener('pointercancel', onUp);
   scroller.addEventListener('contextmenu', (e) => e.target.closest('.ink-page') && e.preventDefault());
+  // the side button pressed while the pen is over this pad (WebView aims that contextmenu anywhere, even at 0, 0)
+  const onContextMenu = (e) => {
+    if (!node.classList.contains('pen-near')) return;
+    e.preventDefault();
+    buttonAt = e.timeStamp;
+  };
+  document.addEventListener('contextmenu', onContextMenu, true);
   node.addEventListener('keydown', onKey);
   scheme.addEventListener('change', onScheme);
   const watcher = new ResizeObserver(() => layout());
@@ -1218,6 +1242,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       if (active) clearTimeout(active.holdTimer);
       watcher.disconnect();
       scheme.removeEventListener('change', onScheme);
+      document.removeEventListener('contextmenu', onContextMenu, true);
       listeners.clear();
     },
   };
