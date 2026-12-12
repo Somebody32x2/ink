@@ -30,7 +30,7 @@ export interface PadOptions {
   pages?: Page[] | null;
   /** accessible name */
   label?: string;
-  /** shown above the pages in full screen */
+  /** shown above the pages in full screen (in the toolbar's row with chrome 'compact') */
   header?: string | Node | null;
   /** localStorage key for this device's choices */
   prefsKey?: string;
@@ -43,6 +43,11 @@ export interface PadOptions {
   fullHost?: HTMLElement | null;
   /** a press of the stylus side button over the paper switches the eraser on and off (Android WebView hosts) */
   buttonToggles?: boolean;
+  /**
+   * Full screen's chrome. 'full' (default): a row with the header and Done above the toolbar. 'compact': one row,
+   * the header as a slim line at the toolbar's start (a tap opens the whole of it) and Done at its end.
+   */
+  chrome?: 'full' | 'compact';
 }
 
 export type Sheet = 'grid' | 'lines' | 'dots' | 'plain';

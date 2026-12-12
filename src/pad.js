@@ -16,6 +16,10 @@
  *         with position: absolute)
  *       buttonToggles: a press of the stylus side button over the paper switches the eraser on and off (for Android
  *         WebView hosts, which can't tell a held button's touch from a hover; see below)
+ *       chrome: 'full' (default) | 'compact': full screen's chrome. 'full' puts a row with the header and Done above
+ *         the toolbar row; 'compact' keeps one row for the most paper: the header as one slim line at the start of
+ *         the toolbar (cut short; a tap or Enter on it opens the whole header in a panel below, a tap outside or
+ *         Escape closes it) and Done at its end. In place both are the same.
  *   pad.node              toolbar + pages + 'Add a page' (inject the styles once with injectStyles(), styles.js)
  *   pad.pages             the live pages (read; change them only through the pad)
  *   pad.hasInk            any stroke on any page
@@ -36,7 +40,7 @@
  *   pad.destroy()
  *
  * In place the toolbar is short: pen, eraser, undo, redo, full screen. Full screen (Escape, Back or Done leave it)
- * shows the header above the pages and every tool:
+ * shows the header above the pages (in the toolbar's row with chrome 'compact') and every tool:
  *   - pen (5 colors, any size from a slider), highlighter (under the ink, its own size), eraser (whole strokes),
  *     lasso: circle strokes to select them, then drag to move, the corner handle to resize, or delete / duplicate /
  *     recolor from the bar above them (Delete or Backspace delete, Escape lets go);
@@ -107,6 +111,7 @@ const PATHS = {
   expand: 'M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6',
   hand: 'M8 13V6.5a1.5 1.5 0 0 1 3 0V12m0-1.5v-5a1.5 1.5 0 0 1 3 0V12m0-4.5a1.5 1.5 0 0 1 3 0V14a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L3.6 14a1.5 1.5 0 0 1 2.4-1.8L8 14.5',
   slash: 'M4 4l16 16',
+  chevron: 'M7 10l5 5 5-5',
   plus: 'M12 5v14M5 12h14',
   minus: 'M5 12h14',
   cross: 'M7 7l10 10M17 7L7 17',
@@ -169,7 +174,8 @@ export function penSeen(prefsKey = 'ink.prefs') {
   }
 }
 
-export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null, buttonToggles = false } = {}) {
+export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null, buttonToggles = false, chrome = 'full' } = {}) {
+  const compact = chrome === 'compact';
   const readPrefs = () => {
     try {
       return JSON.parse(localStorage.getItem(prefsKey) ?? '{}') ?? {};
@@ -310,17 +316,44 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   const sizeAnchor = popover(sizeBtn, sizePop, () => sizeRange);
   const sheetAnchor = popover(sheetBtn, sheetPop, () => sheetItems[SHEET_ORDER.indexOf(sheetOf())]);
 
+  const prompt = (cls) => el('div', { class: cls, html: typeof header === 'string' ? header : null }, typeof header === 'string' ? null : header);
+  const doneBtn = el('button', { type: 'button', class: ['ink-btn ink-primary ink-done', compact && 'ink-fullonly'], onclick: () => setFull(false) }, el('span', { text: 'Done' }));
+  // chrome 'compact': the header as one line at the toolbar's start; a tap opens the whole of it in a panel below
+  const brief = compact && header
+    ? el('div', { class: 'ink-brief ink-fullonly', role: 'button', tabindex: '0', 'aria-expanded': 'false', title: 'Show the whole header', onclick: (e) => {
+        // a tap on the open panel itself (to select, follow a link) leaves it open
+        if (!(briefOpen && e.target.closest('.ink-brief-text')) && !e.target.closest('a[href]')) setBrief(!briefOpen);
+      }, onkeydown: (e) => {
+        if (e.target === brief && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          setBrief(!briefOpen);
+        }
+      } }, prompt('ink-brief-text'), icon('chevron'))
+    : null;
+  let briefOpen = false;
+  function setBrief(on) {
+    if (!brief || on === briefOpen) return;
+    briefOpen = on;
+    brief.classList.toggle('is-open', on);
+    brief.setAttribute('aria-expanded', String(on));
+    if (on) {
+      closePop(false);
+      node.ownerDocument.addEventListener('pointerdown', onOutsideBrief, true);
+    } else node.ownerDocument.removeEventListener('pointerdown', onOutsideBrief, true);
+  }
+  const onOutsideBrief = (e) => {
+    if (!brief.contains(e.target)) setBrief(false);
+  };
+
   const bar = el('div', { class: 'ink-bar', role: 'toolbar', 'aria-label': `${label} tools` },
+    brief,
     el('div', { class: 'ink-group' }, penBtn, hlBtn, eraserBtn, lassoBtn),
     el('div', { class: 'ink-group ink-fullonly' }, el('div', { class: 'ink-swatches' }, swatches), sizeAnchor),
     el('div', { class: 'ink-group' }, undoBtn, redoBtn),
     el('div', { class: 'ink-group ink-fullonly ink-zoomgroup' }, zoomOutBtn, zoomLabel, zoomInBtn),
-    el('div', { class: 'ink-group ink-end' }, el('span', { class: 'ink-fullonly ink-group' }, sheetAnchor, fingerBtn, clearBtn), fullBtn));
+    el('div', { class: 'ink-group ink-end' }, el('span', { class: 'ink-fullonly ink-group' }, sheetAnchor, fingerBtn, clearBtn), fullBtn, compact ? doneBtn : null));
 
-  const doneBtn = el('button', { type: 'button', class: 'ink-btn ink-primary ink-done', onclick: () => setFull(false) }, el('span', { text: 'Done' }));
-  const head = el('div', { class: 'ink-head', hidden: true },
-    header ? el('div', { class: 'ink-prompt', html: typeof header === 'string' ? header : null }, typeof header === 'string' ? null : header) : el('div', { class: 'ink-prompt-empty' }),
-    doneBtn);
+  const head = compact ? null : el('div', { class: 'ink-head', hidden: true }, header ? prompt('ink-prompt') : el('div', { class: 'ink-prompt-empty' }), doneBtn);
 
   // the selection: a dashed box over its page with a bar of actions and a resize handle
   const selBar = el('div', { class: 'ink-selbar', role: 'toolbar', 'aria-label': 'Selection' },
@@ -335,7 +368,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   const sheets = el('div', { class: 'ink-sheets' });
   const addBtn = el('button', { type: 'button', class: 'ink-btn ink-quiet ink-add', onclick: () => addPage() }, icon('plus'), el('span', { text: 'Add a page' }));
   const scroller = el('div', { class: 'ink-scroll' }, sheets, addBtn);
-  const node = el('section', { class: 'ink', 'aria-label': label, tabindex: '-1' }, head, bar, scroller);
+  const node = el('section', { class: ['ink', compact && 'ink-compact'], 'aria-label': label, tabindex: '-1' }, head, bar, scroller);
   const marker = document.createComment('paper');
 
   // ---- state painting ----
@@ -1251,6 +1284,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   function setFull(on, { fromHistory = false } = {}) {
     if (on === full) return;
     closePop(false);
+    setBrief(false);
     if (active) cancelActive();
     stopFling();
     gesture = null;
@@ -1281,7 +1315,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       clearSelection();
     }
     node.classList.toggle('is-full', on);
-    head.hidden = !on;
+    if (head) head.hidden = !on;
     layout();
     paintTools();
     requestAnimationFrame(() => {
@@ -1334,7 +1368,10 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     const k = e.key;
     let used = true;
     if (k === 'Escape' && pop) closePop(true);
-    else if (mod && (k === 'z' || k === 'Z')) {
+    else if (k === 'Escape' && briefOpen) {
+      setBrief(false);
+      brief.focus({ preventScroll: true });
+    } else if (mod && (k === 'z' || k === 'Z')) {
       if (e.shiftKey) redo();
       else undo();
     } else if (mod && (k === 'y' || k === 'Y')) redo();
@@ -1461,6 +1498,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       if (full) setFull(false);
       destroyed = true;
       closePop(false);
+      setBrief(false);
       cancelAnimationFrame(frameId);
       stopFling();
       clearTimeout(nearTimer);

@@ -44,6 +44,12 @@ pad.onChange(() => save(stringify(pad.pages)));
 
   The size and paper buttons open a small popover next to them, with a preview dot as wide as the line; a tap
   outside, Escape or a choice closes it.
+
+  `chrome: 'compact'` gives the paper the most room: a single row at the top instead of a header row above the
+  toolbar. The header becomes one line at the toolbar's start, cut short with an ellipsis; a tap (or Enter) on it
+  opens the whole header in a panel below, and a tap outside or Escape closes it. Done sits at the end of the row.
+  On narrower screens the zoom − / + buttons go first (pinch, Ctrl + wheel and the keys still zoom), then the
+  header line moves above the tools. The default, `'full'`, keeps the header row; in place both look the same.
 - **Everywhere:**
   - a stroke that ends with the pen held still snaps to a straight line;
   - a page grows as the writing nears its bottom;

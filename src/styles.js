@@ -129,10 +129,34 @@ export const css = `
    the width the page fits */
 .ink.is-full .ink-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px)); align-content: start; touch-action: none; }
 .ink.is-full .ink-page { touch-action: none; }
+/* chrome 'compact': one row, tighter, the header a slim line at its start that opens into a panel below */
+.ink.is-full.ink-compact { container: ink-full / inline-size; }
+.ink.is-full.ink-compact .ink-bar { position: relative; gap: 4px 8px; padding: 4px 8px; }
+.ink-brief {
+  display: flex; align-items: center; gap: 4px; flex: 1 1 160px; min-width: 0; min-height: 40px; padding: 0 4px 0 8px;
+  border-radius: var(--ink-radius); color: var(--ink-emph); cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent;
+}
+.ink-brief:focus-visible { outline: 2px solid var(--ink-accent); outline-offset: 2px; }
+.ink-brief > .ink-ico { color: var(--ink-muted); transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ink-brief.is-open > .ink-ico { transform: rotate(180deg); }
+.ink-brief-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 0.9375rem; line-height: 1.4; }
+.ink-brief:not(.is-open) .ink-brief-text > * { display: inline; margin: 0; }
+.ink-brief:not(.is-open) .ink-brief-text > * + * { margin-left: 0.5em; }
+.ink-brief.is-open .ink-brief-text {
+  position: absolute; z-index: 21; top: calc(100% + 4px); left: 8px; right: 8px; max-height: 50vh; overflow-y: auto; padding: 12px 16px;
+  white-space: normal; font-size: 1rem; line-height: 1.5; cursor: auto;
+  border: 1px solid var(--ink-line-strong); border-radius: var(--ink-radius); background: var(--ink-surface); box-shadow: var(--ink-shadow);
+  animation: ink-popover-in 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+/* narrower, the zoom buttons go first (pinch, Ctrl + wheel and the keys still zoom; the percentage still resets),
+   then the header takes a slim line of its own above the tools */
+@container ink-full (max-width: 1019px) { .ink-compact:has(.ink-brief) .ink-zoomgroup > .ink-icon { display: none; } }
+@container ink-full (max-width: 859px) { .ink-compact .ink-zoomgroup > .ink-icon { display: none; } }
+@container ink-full (max-width: 929px) { .ink-compact .ink-brief { flex-basis: 100%; min-height: 32px; } }
 .ink.is-full .ink-sheets { margin: 0 auto; }
 .ink.is-full .ink-add { justify-self: center; }
 
-@media (prefers-reduced-motion: reduce) { .ink-btn, .ink-swatch::before { transition: none; } .ink-selbar, .ink-popover { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ink-btn, .ink-swatch::before, .ink-brief > .ink-ico { transition: none; } .ink-selbar, .ink-popover, .ink-brief-text { animation: none; } }
 `;
 
 export function injectStyles(doc = document) {
