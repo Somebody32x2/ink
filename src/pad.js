@@ -1105,15 +1105,27 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   // ---- events ----
   // inline, the stylus never scrolls the page, nor does a finger that draws or a palm beside the stylus; in full
   // screen the paper handles every touch itself (pan, pinch)
+  // A touch the paper takes doesn't reach the host either: an app's own touch gestures (Obsidian opens its side
+  // panels on a sideways swipe) would otherwise act on every stroke.
+  const claimed = new Set();
   const onTouchStart = (e) => {
     if (e.target.closest?.('button')) return;
-    if (full) {
-      e.preventDefault();
-      return;
+    let claim = full;
+    if (!full && e.target.closest?.('.ink-page')) {
+      const stylus = [...e.changedTouches].some((t) => t.touchType === 'stylus') || active?.type === 'pen';
+      claim = stylus || fingerDraws() || palm();
     }
-    if (!e.target.closest?.('.ink-page')) return;
-    const stylus = [...e.changedTouches].some((t) => t.touchType === 'stylus') || active?.type === 'pen';
-    if (stylus || fingerDraws() || palm()) e.preventDefault();
+    if (!claim) return;
+    e.preventDefault();
+    e.stopPropagation();
+    for (const t of e.changedTouches) claimed.add(t.identifier);
+  };
+  const onTouchRest = (e) => {
+    const mine = full || [...e.changedTouches].some((t) => claimed.has(t.identifier));
+    if (e.type !== 'touchmove') for (const t of e.changedTouches) claimed.delete(t.identifier);
+    if (!mine) return;
+    if (e.cancelable) e.preventDefault();
+    e.stopPropagation();
   };
   const onWheel = (e) => {
     if (!full || !(e.ctrlKey || e.metaKey)) return;
@@ -1153,6 +1165,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   };
   const scheme = matchMedia('(prefers-color-scheme: dark)');
   scroller.addEventListener('touchstart', onTouchStart, { passive: false });
+  for (const type of ['touchmove', 'touchend', 'touchcancel']) scroller.addEventListener(type, onTouchRest, { passive: false });
   scroller.addEventListener('wheel', onWheel, { passive: false });
   scroller.addEventListener('pointerdown', onDown);
   scroller.addEventListener('pointermove', onMove);
