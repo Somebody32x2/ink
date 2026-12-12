@@ -69,6 +69,10 @@ export const css = `
   touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
 }
 .ink[data-sheet='lines'] .ink-page { background-image: linear-gradient(var(--ink-rule) 1px, transparent 1px); }
+.ink[data-sheet='dots'] .ink-page {
+  background-image: radial-gradient(circle, var(--ink-line-strong) calc(var(--ink-unit, 1px) * 1.6), transparent calc(var(--ink-unit, 1px) * 1.6 + 0.5px));
+  background-position: calc(var(--ink-unit, 1px) * -20) calc(var(--ink-unit, 1px) * -20);
+}
 .ink[data-sheet='plain'] .ink-page { background-image: none; }
 .ink.finger-draws .ink-page, .ink.pen-near .ink-page { touch-action: none; }
 .ink[data-tool='eraser'] .ink-page { cursor: cell; }

@@ -36,7 +36,7 @@ pad.onChange(() => save(stringify(pad.pages)));
   - lasso: circle strokes, then drag them, resize them from the corner handle, or delete, duplicate or recolor them;
   - zoom from 50 to 400 % (pinch, Ctrl + wheel, buttons); a finger pans with momentum;
   - tap two fingers to undo, three to redo;
-  - squared, lined or plain paper; keys P / H / E / L choose a tool.
+  - squared, lined, dotted or plain paper (the device's choice, or the document's with `sheet`); keys P / H / E / L choose a tool.
 - **Everywhere:**
   - a stroke that ends with the pen held still snaps to a straight line;
   - a page grows as the writing nears its bottom;
@@ -44,10 +44,10 @@ pad.onChange(() => save(stringify(pad.pages)));
 - **Export:** `pad.images({ max })` gives PNGs on white, cropped to the ink, with tall pages cut between lines of
   writing (sized for vision models). `pad.svg()` gives SVG.
 
-Android WebView drops the stylus side button from touches. The pad still sees it while the pen hovers (and
-through the `contextmenu` a press fires), so pressing the button over the page and then writing erases that
-stroke. A host app can do better by turning touches made with the button held into `TOOL_TYPE_ERASER` events,
-which reach the pad as the eraser end.
+Android WebView drops the stylus side button from touches: with the button held, the pen's contact arrives as hover
+moves (`buttons` 1, pressure 0). The pad erases along such moves for as long as they last, so holding the button
+erases and letting go stops. A host app can also turn touches made with the button held into `TOOL_TYPE_ERASER`
+events, which reach the pad as the eraser end.
 
 ## File format, version 1
 

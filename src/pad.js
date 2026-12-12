@@ -10,10 +10,15 @@
  *         hlColor, hlSize, sheet }
  *       onFull(on): full screen was entered or left
  *       history: full screen adds a history entry, so Back leaves it (default true; false when the host routes Back)
+ *       sheet: 'grid' | 'lines' | 'dots' | 'plain': the pad's own paper, kept by the host with the document (a change
+ *         of it is a change: onChange); without it the paper is this device's choice
+ *       fullHost: an element full screen fills instead of the window (a tab of an app: style `.ink.is-full` in it
+ *         with position: absolute)
  *   pad.node              toolbar + pages + 'Add a page' (inject the styles once with injectStyles(), styles.js)
  *   pad.pages             the live pages (read; change them only through the pad)
  *   pad.hasInk            any stroke on any page
  *   pad.version           bumped on every change
+ *   pad.sheet             the paper shown ('grid', 'lines', 'dots', 'plain')
  *   pad.onChange(fn) → unsubscribe     fn({ remote }) after every change (remote: it came from applyRemote)
  *   pad.setPages(pages)   replaces everything (loaded later, say), not undoable
  *   pad.applyRemote(ops)  changes from another device (ops.js), not undoable
@@ -31,16 +36,16 @@
  *     (Delete or Backspace delete, Escape lets go);
  *   - zoom 50–400 %: pinch, Ctrl + wheel, the − / + buttons, the percentage (back to 100 %), + / − / 0 keys;
  *     a finger pans and flings; two fingers tapped together undo, three redo;
- *   - squared, lined or plain paper; whether a finger draws; clear everything.
+ *   - squared, lined, dotted or plain paper; whether a finger draws; clear everything.
  * Anywhere: a stylus always draws; its side button (or eraser end, or the right mouse button) erases while held.
  * A finger draws until a stylus has been seen on the device, then it scrolls (the hand button switches it); while
  * the stylus is near, touches are the palm and are ignored. Pause at the end of a stroke and it snaps to a straight
  * line, which follows the pen until it lifts. Undo / redo (Ctrl+Z, Ctrl+Shift+Z) cover every change made here. A
  * page grows as the writing nears its bottom. Keys in full screen: P pen, H highlighter, E eraser, L lasso.
  *
- * Android WebView note: it drops the stylus side button from touches; the pad sees it while the pen hovers, so a
- * press over the page arms the next stroke as an eraser. A host app can rewrite such touches to TOOL_TYPE_ERASER,
- * which arrives here as the eraser end.
+ * Android WebView note: it drops the stylus side button from touches; with the button held the pen's contact comes
+ * as hover moves at buttons 1, which the pad takes as erasing for as long as they last. A host app can rewrite such
+ * touches to TOOL_TYPE_ERASER, which arrives here as the eraser end.
  */
 import {
   WIDTH, GROW_H, parse, MAX_H, SIZES, HL_SIZES, PALETTE, uid, blankPage, addPoint, strokeBox, hitStroke, traceStroke,
@@ -96,6 +101,7 @@ const PATHS = {
   cross: 'M7 7l10 10M17 7L7 17',
   grid: 'M4.5 4.5h15v15h-15zM4.5 9.5h15M4.5 14.5h15M9.5 4.5v15M14.5 4.5v15',
   lines: 'M4.5 4.5h15v15h-15zM4.5 9.5h15M4.5 14.5h15',
+  dots: 'M4.5 4.5h15v15h-15zM9.5 9.5h.01M14.5 9.5h.01M9.5 14.5h.01M14.5 14.5h.01',
   plain: 'M4.5 4.5h15v15h-15z',
 };
 const icon = (name) => svg('svg', { class: 'ink-ico', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' }, svg('path', { d: PATHS[name] }));
@@ -111,8 +117,8 @@ const ZOOM_MAX = 4;
 const FULL_W = 1100; // the widest a page gets in full screen at 100 %
 const SEL_PAD = 10; // units around a selection
 const SIZE_NAMES = ['Fine', 'Medium', 'Bold'];
-const SHEETS = { grid: 'Squared paper', lines: 'Lined paper', plain: 'Plain paper' };
-const SHEET_ORDER = ['grid', 'lines', 'plain'];
+const SHEETS = { grid: 'Squared paper', lines: 'Lined paper', dots: 'Dotted paper', plain: 'Plain paper' };
+const SHEET_ORDER = ['grid', 'lines', 'dots', 'plain'];
 
 // ---------------------------------------------------------------- the pad
 
@@ -130,7 +136,7 @@ export function penSeen(prefsKey = 'ink.prefs') {
   }
 }
 
-export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true } = {}) {
+export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null } = {}) {
   const readPrefs = () => {
     try {
       return JSON.parse(localStorage.getItem(prefsKey) ?? '{}') ?? {};
@@ -146,6 +152,10 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     return next;
   };
   let prefs = readPrefs();
+  // the paper: this pad's own when the host gave one (it is the document's, so a change is a change), else the
+  // device's choice
+  let padSheet = SHEETS[ownSheet] ? ownSheet : null;
+  const sheetOf = () => padSheet ?? (SHEETS[prefs.sheet] ? prefs.sheet : 'grid');
   let pages = initial?.length ? initial : parse('');
   const undos = [];
   const redos = [];
@@ -195,7 +205,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   const zoomOutBtn = tb('minus', 'Zoom out (\u2212)', () => zoomBy(1 / 1.25));
   const zoomLabel = el('button', { type: 'button', class: 'ink-btn ink-quiet ink-zoom', title: 'Back to 100 % (0)', onclick: () => zoomTo(1) }, el('span', { text: '100%' }));
   const zoomInBtn = tb('plus', 'Zoom in (+)', () => zoomBy(1.25));
-  const sheetBtn = tb('grid', 'Squared paper', () => setSheet(SHEET_ORDER[(SHEET_ORDER.indexOf(prefs.sheet ?? 'grid') + 1) % SHEET_ORDER.length]));
+  const sheetBtn = tb('grid', 'Squared paper', () => setSheet(SHEET_ORDER[(SHEET_ORDER.indexOf(sheetOf()) + 1) % SHEET_ORDER.length]));
   const fingerBtn = isTouchDevice() ? tb('hand', 'Draw with a finger', () => setFinger(!fingerDraws()), pressed) : null;
   const clearBtn = tb('trash', 'Clear the paper', () => clearAll());
   const fullBtn = tb('expand', 'Full screen: zoom, lasso, highlighter', () => setFull(true), { cls: 'ink-inlineonly' });
@@ -244,7 +254,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       fingerBtn.setAttribute('aria-pressed', String(fingerDraws()));
       fingerBtn.title = fingerDraws() ? 'A finger draws (tap: a finger scrolls)' : 'A finger scrolls (tap: a finger draws)';
     }
-    const sheet = prefs.sheet ?? 'grid';
+    const sheet = sheetOf();
     sheetBtn.replaceChildren(icon(sheet));
     sheetBtn.title = `${SHEETS[sheet]} (tap to change)`;
     sheetBtn.setAttribute('aria-label', sheetBtn.title);
@@ -276,6 +286,11 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     paintTools();
   };
   const setSheet = (s) => {
+    if (padSheet) {
+      padSheet = s;
+      changed();
+      return;
+    }
     prefs = writePrefs({ sheet: s });
     paintTools();
   };
@@ -602,23 +617,15 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   // ---- input ----
   const pressureOf = (e) => (e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5) : 0.5);
   const isEraseButton = (e) => e.button === 2 || e.button === 5 || (e.buttons & 2) !== 0 || (e.buttons & 32) !== 0;
-  // Android WebView (an app like Obsidian) drops the stylus side button from contact events, but a pen hovering
-  // with the button held reports buttons 1 at pressure 0, and a press can fire contextmenu. Either one arms the
-  // next stroke as an eraser (BUTTON_MS), so pressing the button over the page and then writing erases.
-  let buttonAt = -Infinity;
-  const BUTTON_MS = 1500;
-  const noteButton = (e) => {
-    if (e.pointerType === 'pen' && !active && (e.buttons & 1) && !e.pressure) buttonAt = e.timeStamp;
-  };
-  const takeButton = (e) => {
-    const armed = e.pointerType === 'pen' && e.timeStamp - buttonAt < BUTTON_MS;
-    buttonAt = -Infinity;
-    return armed;
-  };
+  // Android WebView (an app like Obsidian) never reports the stylus side button on a touch: with the button held,
+  // the pen's contact comes as hover moves with buttons 1 at pressure 0. Such moves erase (an "air" eraser
+  // gesture), for as long as they last: the eraser is on while the button is held.
+  const sideButton = (e) => e.pointerType === 'pen' && (e.buttons & 1) !== 0 && !e.pressure;
   const unitsAt = (ev, rect) => [(ev.clientX - rect.left) / scale, (ev.clientY - rect.top) / scale];
 
-  function onDown(e) {
+  function onDown(e, { air = false } = {}) {
     if (destroyed || e.target.closest('button, .ink-selbar')) return;
+    if (active?.air && !air) commit(); // the pen touched down for real
     stopFling();
     const type = e.pointerType;
     const pageNode = e.target.closest('.ink-page');
@@ -666,7 +673,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     } catch {}
     const rect = v.node.getBoundingClientRect();
     const [x, y] = unitsAt(e, rect);
-    const erase = takeButton(e) || tool === 'eraser' || isEraseButton(e);
+    const erase = air || tool === 'eraser' || isEraseButton(e);
     const base = { id: e.pointerId, type, page: v.page, view: v, rect, at: [x, y], start: [x, y] };
     if (!erase && sel) {
       if (e.target.closest('.ink-sel-handle') && sel.page === v.page) {
@@ -793,7 +800,11 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   function onMove(e) {
     if (e.pointerType === 'pen') {
       notePen();
-      noteButton(e);
+      if (active?.air && e.pointerId === active.id && !sideButton(e)) commit();
+      else if (!active && sideButton(e)) {
+        onDown(e, { air: true });
+        if (active) active.air = true;
+      }
     }
     const f = fingers.get(e.pointerId);
     if (f) {
@@ -1058,9 +1069,12 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     full = on;
     if (on) {
       node.replaceWith(marker);
-      document.body.append(node);
-      overflowBefore = document.documentElement.style.overflow;
-      document.documentElement.style.overflow = 'hidden';
+      if (fullHost) fullHost.append(node);
+      else {
+        document.body.append(node);
+        overflowBefore = document.documentElement.style.overflow;
+        document.documentElement.style.overflow = 'hidden';
+      }
       // Back (a phone's, a browser's) leaves full screen instead of the page
       if (useHistory) {
         history.pushState({ inkPad: true }, '');
@@ -1070,7 +1084,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     } else {
       removeEventListener('popstate', onPop);
       if (useHistory && !fromHistory && history.state?.inkPad) history.back();
-      document.documentElement.style.overflow = overflowBefore;
+      if (!fullHost) document.documentElement.style.overflow = overflowBefore;
       if (marker.parentNode) marker.replaceWith(node);
       else node.remove();
       zoom = 1;
@@ -1146,12 +1160,13 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   scroller.addEventListener('pointerup', onUp);
   scroller.addEventListener('pointercancel', onUp);
   scroller.addEventListener('contextmenu', (e) => e.target.closest('.ink-page') && e.preventDefault());
-  // the side button pressed while the pen is over this pad (WebView aims that contextmenu anywhere, even at 0, 0)
+  // the side button held a while fires a contextmenu, aimed anywhere (even at 0, 0): near the pen it means nothing
   const onContextMenu = (e) => {
-    if (!node.classList.contains('pen-near')) return;
-    e.preventDefault();
-    buttonAt = e.timeStamp;
+    if (node.classList.contains('pen-near')) e.preventDefault();
   };
+  scroller.addEventListener('pointerleave', (e) => {
+    if (active?.air && e.pointerId === active.id) commit();
+  });
   document.addEventListener('contextmenu', onContextMenu, true);
   node.addEventListener('keydown', onKey);
   scheme.addEventListener('change', onScheme);
@@ -1231,6 +1246,9 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     onChange(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
+    },
+    get sheet() {
+      return sheetOf();
     },
     destroy() {
       if (destroyed) return;

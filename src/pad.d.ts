@@ -9,6 +9,8 @@ export interface Pad {
   readonly hasInk: boolean;
   /** bumped on every change */
   readonly version: number;
+  /** the paper shown */
+  readonly sheet: Sheet;
   onChange(fn: (e: { remote: boolean }) => void): () => void;
   setPages(pages: Page[]): void;
   applyRemote(ops: Op[]): void;
@@ -30,7 +32,13 @@ export interface PadOptions {
   onFull?: ((on: boolean) => void) | null;
   /** full screen adds a history entry so Back leaves it (default true) */
   history?: boolean;
+  /** the pad's own paper, kept with the document (a change of it is a change); default: the device's choice */
+  sheet?: Sheet | null;
+  /** an element full screen fills instead of the window (style `.ink.is-full` there with position: absolute) */
+  fullHost?: HTMLElement | null;
 }
+
+export type Sheet = 'grid' | 'lines' | 'dots' | 'plain';
 
 export function createPad(opts?: PadOptions): Pad;
 export function penSeen(prefsKey?: string): boolean;
