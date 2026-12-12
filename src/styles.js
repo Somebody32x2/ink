@@ -2,9 +2,9 @@
  * The pad's styles. injectStyles() adds them to the document once (a <style id="ink-pad-styles">); a host may use
  * `css` itself instead (an Obsidian plugin's styles.css, say).
  *
- * Theming: every color is a custom property with a default under :where(.ink), so any host rule wins. Set on .ink
- * or an ancestor:
- *   --ink-bg (behind the pages in full screen), --ink-surface (a sheet), --ink-fg, --ink-muted, --ink-faint,
+ * Theming: every color is a custom property with a default under :where(.ink), so any host rule wins. Set them on
+ * .ink itself (`.my-host .ink { … }`): the defaults are declared there, so values on an ancestor don't reach it.
+ *   --ink-bg (behind the pages in full screen), --ink-surface (a sheet), --ink-fg, --ink-emph, --ink-muted, --ink-faint,
  *   --ink-line, --ink-line-strong, --ink-accent, --ink-accent-bg, --ink-shadow, --ink-radius, --ink-font, --ink-mono,
  *   --ink-c0 … --ink-c4 (the palette: ink, blue, red, green, yellow; c0 should be the text color)
  */

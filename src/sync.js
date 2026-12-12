@@ -2,7 +2,7 @@
  * Live sync of a pad with a server document: every device that opens the same document sees the others' ink as it
  * is drawn, and what was drawn offline is sent once the server answers again.
  *
- *   const link = liveLink(pad, { url, fetch, cache, onStatus, onSaved })
+ *   const link = liveLink(pad, { url, fetch, cache, onStatus })
  *     url        the document's endpoint (protocol below)
  *     fetch      default globalThis.fetch (an Obsidian plugin passes one built on requestUrl)
  *     cache      optional { load() → record | null | Promise, save(record) }: the link starts the pad from the
@@ -137,6 +137,7 @@ export function liveLink(pad, { url, fetch: fetchFn = globalThis.fetch.bind(glob
     while (!closed) {
       try {
         const res = await call('GET', `${url}${url.includes('?') ? '&' : '?'}since=${version}&client=${client}`);
+        if (closed) return; // a fetch that can't be aborted (Obsidian's requestUrl) answers after close
         retry = 0;
         setStatus('live');
         if (!res) continue;
@@ -175,7 +176,6 @@ export function liveLink(pad, { url, fetch: fetchFn = globalThis.fetch.bind(glob
         const res = await call('GET', url);
         if (closed) return;
         version = res.version ?? 0;
-        // first contact without a cache: whatever the pad holds counts as drawn here (an older local copy)
         // what the pad holds beyond the last known server state was drawn here (offline, or before syncing)
         adopt(res.doc, { ink: 1, pages: shadow });
         connected = true;

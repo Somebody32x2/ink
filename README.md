@@ -12,6 +12,8 @@ can serve them as they are and a bundled app (an Obsidian plugin, say) can impor
 | `src/styles.js` | The pad's CSS (`injectStyles()`), themed through custom properties |
 | `src/sync.js` | Live sync of a pad with a server document, with an offline cache |
 
+Each module has TypeScript declarations next to it (`src/*.d.ts`).
+
 ```js
 import { createPad } from './ink/src/pad.js';
 import { injectStyles } from './ink/src/styles.js';
@@ -100,7 +102,8 @@ Operations address strokes and pages by id, so two devices drawing at once don't
 ## Theming
 
 Every color is a custom property, with defaults for light and dark under `:where(.ink)`, so any host rule
-overrides them:
+overrides them. Set them on `.ink` itself (`.my-host .ink { … }`): the defaults are declared there, so values on an
+ancestor don't reach the pad.
 
 | Property | What it colors |
 | --- | --- |
