@@ -25,6 +25,7 @@
  *   pad.hasInk            any stroke on any page
  *   pad.version           bumped on every change
  *   pad.sheet             the paper shown ('grid', 'lines', 'dots', 'plain')
+ *   pad.restyle()         reads the --ink-c* colors again (a host's own theme switch; the system's is followed)
  *   pad.onChange(fn) → unsubscribe     fn({ remote }) after every change (remote: it came from applyRemote)
  *   pad.onDraft(fn) → unsubscribe      while a stroke is drawn, fn({ page, stroke }) every DRAFT_MS (page: its id;
  *                         stroke: the stroke so far, in memory, with the id it will have once done; read it at once,
@@ -1490,6 +1491,8 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       drafts.add(fn);
       return () => drafts.delete(fn);
     },
+    /** Reads the ink colors again (the host's theme changed without the system's color scheme changing). */
+    restyle: onScheme,
     get sheet() {
       return sheetOf();
     },

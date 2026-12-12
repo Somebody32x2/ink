@@ -11,6 +11,8 @@ export interface Pad {
   readonly version: number;
   /** the paper shown */
   readonly sheet: Sheet;
+  /** reads the ink colors again (a host's own theme switch; the system's light/dark is followed already) */
+  restyle(): void;
   onChange(fn: (e: { remote: boolean }) => void): () => void;
   /**
    * While a stroke is drawn: the stroke so far every ~120 ms (its id is the finished stroke's; read it at once, don't
