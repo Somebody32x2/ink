@@ -73,12 +73,18 @@ function server() {
   return s;
 }
 
-/** Just enough of a pad for the link: pages, change events, setPages, applyRemote. */
+/** Just enough of a pad for the link: pages, change and draft events, setPages, applyRemote. */
 function fakePad(pages = parse('')) {
   const listeners = new Set();
+  const drafts = new Set();
   const pad = {
     pages,
     onChange: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
+    onDraft: (fn) => (drafts.add(fn), () => drafts.delete(fn)),
+    /** what the real pad's onDraft sends while a stroke is drawn: { page, stroke } or { cancel: id } */
+    draft(d) {
+      for (const fn of drafts) fn(d);
+    },
     setPages(next) {
       pad.pages = next;
       for (const fn of listeners) fn({ remote: true });
@@ -109,6 +115,75 @@ test('a stroke drawn on one device shows up on the other, and the server keeps b
   await tick(150);
   assert.equal(ids(tablet.pages), 'p1:t1,l1');
   assert.deepEqual(srv.doc.pages[0].strokes.map((s) => s.id), ['t1', 'l1']);
+  a.close();
+  b.close();
+});
+
+/** The server's fetch with slow POSTs, counting how many are in flight at once and logging their operations. */
+function slowPosts(srv, ms = 30) {
+  const log = { posts: [], inFlight: 0, most: 0 };
+  log.fetch = async (url, init = {}) => {
+    if (init.method !== 'POST') return srv.fetch(url, init);
+    log.posts.push(JSON.parse(init.body).ops);
+    log.most = Math.max(log.most, ++log.inFlight);
+    try {
+      await tick(ms);
+      return await srv.fetch(url, init);
+    } finally {
+      log.inFlight--;
+    }
+  };
+  return log;
+}
+
+const grown = (id, n) => ({ id, c: 0, w: 2.6, p: Array.from({ length: n }, (_, i) => [10 + i * 5, 10, 0.5]).flat() });
+
+test('a stroke being drawn shows on the other device as it grows, and the finished stroke replaces it', async () => {
+  const srv = server();
+  const net = slowPosts(srv);
+  const tablet = fakePad();
+  const laptop = fakePad();
+  const a = liveLink(tablet, { url: 'http://x/doc', fetch: net.fetch });
+  const b = liveLink(laptop, { url: 'http://x/doc', fetch: srv.fetch });
+  await Promise.all([a.ready, b.ready]);
+  // four drafts while the first is on its way: one POST at a time, and only the newest waiting one goes next
+  for (let n = 2; n <= 5; n++) tablet.draft({ page: 'p1', stroke: grown('s1', n) });
+  await tick(120);
+  assert.equal(net.most, 1);
+  assert.deepEqual(net.posts.map((ops) => ops.map((o) => `${o.t}:${o.strokes[0].p.length / 3}`)), [['add:2'], ['add:5']]);
+  assert.equal(laptop.pages[0].strokes.length, 1);
+  assert.equal(laptop.pages[0].strokes[0].p.length / 3, 5);
+  // the stroke is done: the normal edit still sends it whole, and it replaces the draft everywhere
+  tablet.draft({ page: 'p1', stroke: grown('s1', 7) });
+  tablet.draw(grown('s1', 9));
+  await tick(200);
+  assert.equal(net.most, 1);
+  assert.deepEqual(net.posts.at(-1), [{ t: 'add', page: 'p1', strokes: [writeStroke(grown('s1', 9))] }]);
+  assert.deepEqual(srv.doc.pages[0].strokes.map((s) => [s.id, s.p.length / 3]), [['s1', 9]]);
+  assert.deepEqual(laptop.pages[0].strokes.map((s) => [s.id, s.p.length / 3]), [['s1', 9]]);
+  a.close();
+  b.close();
+});
+
+test('an abandoned stroke is deleted only when a draft of it went out', async () => {
+  const srv = server();
+  const net = slowPosts(srv, 5);
+  const tablet = fakePad();
+  const laptop = fakePad();
+  const a = liveLink(tablet, { url: 'http://x/doc', fetch: net.fetch });
+  const b = liveLink(laptop, { url: 'http://x/doc', fetch: srv.fetch });
+  await Promise.all([a.ready, b.ready]);
+  tablet.draft({ cancel: 'never-sent' });
+  await tick(50);
+  assert.equal(net.posts.length, 0);
+  tablet.draft({ page: 'p1', stroke: grown('palm', 3) });
+  await tick(50);
+  assert.equal(ids(laptop.pages), 'p1:palm');
+  tablet.draft({ cancel: 'palm' });
+  await tick(80);
+  assert.deepEqual(net.posts.map((ops) => ops[0].t), ['add', 'del']);
+  assert.deepEqual(srv.doc.pages[0].strokes, []);
+  assert.equal(ids(laptop.pages), 'p1:');
   a.close();
   b.close();
 });

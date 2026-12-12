@@ -28,26 +28,40 @@ pad.onChange(() => save(stringify(pad.pages)));
 ## The pad
 
 - **Pen first.** A stylus always draws, with its pressure. Its side button (or its eraser end, or the right mouse
-  button) erases while held. A finger draws until a stylus has been seen on the device; after that it scrolls. While
-  the stylus is near, touches count as the palm and are ignored.
+  button) erases while held. A finger draws until a stylus has been seen on the device; after that it scrolls (the
+  hand button switches it, and says which: "Finger draws" or "Finger scrolls", the hand struck through). While the
+  stylus is near, touches count as the palm and are ignored, and a pan or pinch the palm had started stops.
 - **In place**, the toolbar is short: pen, eraser, undo, redo and full screen.
 - **Full screen** shows a header (the problem being worked on, say) above the pages, plus every tool:
-  - pen (5 colors, 3 sizes), highlighter (drawn under the ink), eraser (whole strokes);
+  - pen (5 colors, any size from 0.8 to 8 units on a slider), highlighter (drawn under the ink, 6 to 40 units),
+    eraser (whole strokes);
   - lasso: circle strokes, then drag them, resize them from the corner handle, or delete, duplicate or recolor them;
-  - zoom from 50 to 400 % (pinch, Ctrl + wheel, buttons); a finger pans with momentum;
+  - the page fills the screen's width at 100 %; zoom from 50 to 400 % of that (pinch, Ctrl + wheel, buttons); a
+    finger pans with momentum;
   - tap two fingers to undo, three to redo;
-  - squared, lined, dotted or plain paper (the device's choice, or the document's with `sheet`); keys P / H / E / L choose a tool.
+  - squared, lined, dotted or plain paper from a menu (the device's choice, or the document's with `sheet`); keys
+    P / H / E / L choose a tool.
+
+  The size and paper buttons open a small popover next to them, with a preview dot as wide as the line; a tap
+  outside, Escape or a choice closes it.
 - **Everywhere:**
   - a stroke that ends with the pen held still snaps to a straight line;
   - a page grows as the writing nears its bottom;
   - undo and redo cover everything done on this device.
 - **Export:** `pad.images({ max })` gives PNGs on white, cropped to the ink, with tall pages cut between lines of
   writing (sized for vision models). `pad.svg()` gives SVG.
+- **Drafts:** `pad.onDraft(fn)` hears of the stroke being drawn, about every 120 ms: `{ page, stroke }` with the id
+  the finished stroke will have, or `{ cancel: id }` when a stroke is abandoned after drafts of it (the palm, say).
+  The finished stroke comes through `onChange` as every edit does. Live sync uses it.
 
-Android WebView drops the stylus side button from touches: with the button held, the pen's contact arrives as hover
-moves (`buttons` 1, pressure 0). The pad erases along such moves for as long as they last, so holding the button
-erases and letting go stops. A host app can also turn touches made with the button held into `TOOL_TYPE_ERASER`
-events, which reach the pad as the eraser end.
+The device's choices (pen seen, finger, colors, sizes, paper) are kept in `localStorage` under `prefsKey`. Sizes are
+`penW` and `hlW` in units; older prefs that stored a size index (`size`, `hlSize`) still read as before.
+
+Android WebView drops the stylus side button from touches, and with the button held the pen reads the same touching
+or hovering (`buttons` 1, pressure 0), so "erase while held" can't be told from the page. A host app can turn
+touches made with the button held into `TOOL_TYPE_ERASER` events, which reach the pad as the eraser end. A host that
+can't (an Obsidian plugin) passes `buttonToggles: true`: a press of the button over the paper switches the eraser on,
+the next press switches it off.
 
 ## File format, version 1
 
@@ -92,6 +106,11 @@ JSON requests:
 | `POST url` with `{ client, ops }` | `{ version }`: the operations are applied in order |
 | `GET url?since=V&client=C` | `{ version, ops }`: other clients' operations after version V; or `{ version, doc }` when V is too old; or 204 after about 25 s with nothing new |
 
+Other devices see a stroke while it is being drawn: the link posts it as it grows (an `add` with the stroke's final
+id, at most one request in flight, only the newest waiting draft sent, nothing while offline). The finished stroke
+then goes out as a normal `add`, which replaces the draft everywhere; an abandoned stroke whose draft went out is
+deleted. A receiver needs nothing more than applying `add`, and what it is drawing itself meanwhile is unaffected.
+
 Operations address strokes and pages by id, so two devices drawing at once don't lose each other's strokes:
 
 ```js
@@ -120,5 +139,5 @@ ancestor don't reach the pad.
 
 ## Tests
 
-`npm test` (Node 20+): the model, the file format, operations, and live sync between two devices against an
-in-memory server, offline included.
+`npm test` (Node 20+): the model, the file format, operations, the pad's sizes and screen-to-page mapping, and live
+sync between two devices against an in-memory server, drafts and offline included.

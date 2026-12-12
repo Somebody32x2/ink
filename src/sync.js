@@ -20,8 +20,15 @@
  *                                            { version, doc }        or the whole document (V too old);
  *                                            204                     nothing within ~25 s (ask again)
  * The client id keeps a device's own operations from coming back to it.
+ *
+ * Drafts: while a stroke is drawn (pad.onDraft) the link posts it as it grows, { t: 'add', page, strokes: [stroke] }
+ * with the stroke's final id, so the other devices see it being written; each draft replaces the last (an 'add' of an
+ * id already there replaces it). Drafts stay out of what the link counts as sent, so the finished stroke goes out as
+ * a normal 'add' and replaces the last draft everywhere; an abandoned stroke whose draft went out is deleted. Every
+ * POST goes in order, one at a time: a draft never overtakes the edits before it, and only the newest waiting draft
+ * is sent. Drafts are dropped while offline.
  */
-import { parse, toJSON, uid } from './model.js';
+import { parse, toJSON, uid, writeStroke } from './model.js';
 import { snapshot, diff, apply } from './ops.js';
 
 const FLUSH_MS = 60;
@@ -42,6 +49,8 @@ export function liveLink(pad, { url, fetch: fetchFn = globalThis.fetch.bind(glob
   let retry = 0;
   let status = '';
   const aborts = new Set();
+  let draft = null; // the newest draft waiting to go: { page, stroke } (file form)
+  let drafted = ''; // the id of the last draft posted: an abandoned stroke with this id is deleted
 
   const setStatus = (s) => {
     if (s === status) return;
@@ -89,14 +98,24 @@ export function liveLink(pad, { url, fetch: fetchFn = globalThis.fetch.bind(glob
   async function pump() {
     if (sending || closed || !connected) return;
     sending = true;
+    let wrote = false;
     try {
-      while (queue.length && !closed) {
-        await call('POST', url, { client, ops: queue[0] });
-        apply(shadow, queue.shift(), { read: same });
+      while (!closed) {
+        if (queue.length) {
+          await call('POST', url, { client, ops: queue[0] });
+          apply(shadow, queue.shift(), { read: same });
+          wrote = true;
+        } else if (draft) {
+          // not in `snap` or `shadow`: the stroke's final 'add' still goes, and replaces it
+          const { page, stroke } = draft;
+          draft = null;
+          drafted = stroke.id;
+          await call('POST', url, { client, ops: [{ t: 'add', page, strokes: [stroke] }] });
+        } else break;
         retry = 0;
         setStatus('live');
       }
-      saveCache();
+      if (wrote) saveCache();
     } catch {
       if (!closed) {
         setStatus('offline');
@@ -109,8 +128,23 @@ export function liveLink(pad, { url, fetch: fetchFn = globalThis.fetch.bind(glob
 
   const offChange = pad.onChange(({ remote }) => {
     if (remote) return;
+    draft = null; // the stroke is done: its final form goes with this change
     saveCache();
     if (!flushTimer) flushTimer = setTimeout(flush, FLUSH_MS);
+  });
+
+  const offDraft = pad.onDraft((d) => {
+    if (closed) return;
+    if (d.cancel) {
+      if (draft?.stroke.id === d.cancel) draft = null;
+      if (drafted !== d.cancel) return;
+      drafted = '';
+      queue.push([{ t: 'del', ids: [d.cancel] }]);
+    } else {
+      if (status !== 'live') return; // a draft is only worth sending now
+      draft = { page: d.page, stroke: writeStroke(d.stroke) };
+    }
+    pump();
   });
 
   // ---- receiving ----
@@ -210,6 +244,7 @@ export function liveLink(pad, { url, fetch: fetchFn = globalThis.fetch.bind(glob
       closed = true;
       clearTimeout(flushTimer);
       offChange();
+      offDraft();
       globalThis.removeEventListener?.('online', onOnline);
       for (const ctl of aborts) ctl.abort();
       saveCache();

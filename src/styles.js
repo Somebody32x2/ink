@@ -40,7 +40,8 @@ export const css = `
 .ink-primary { background: var(--ink-emph); color: var(--ink-surface); }
 .ink-quiet { color: var(--ink-muted); padding: 0 10px; }
 .ink-ico { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.ink-btn.ink-tool[aria-pressed='true'] { background: var(--ink-accent-bg); color: var(--ink-accent); border-color: transparent; }
+.ink-btn.ink-tool[aria-pressed='true'], .ink-btn.ink-tool.is-on { background: var(--ink-accent-bg); color: var(--ink-accent); border-color: transparent; }
+.ink-tool.is-on .ink-slash { display: none; }
 @media (hover: hover) and (pointer: fine) { .ink-icon:hover:not(:disabled) { border-color: var(--ink-fg); color: var(--ink-fg); } }
 
 .ink-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
@@ -55,12 +56,31 @@ export const css = `
 .ink-swatch:focus-visible { outline: 2px solid var(--ink-accent); outline-offset: -2px; border-radius: 6px; }
 .ink-btn.ink-zoom { min-width: 58px; padding: 0 6px; font: 500 12px var(--ink-mono); color: var(--ink-fg); font-variant-numeric: tabular-nums; }
 
+/* a popover: a small panel under its button (the size slider, the paper menu) */
+.ink-anchor { position: relative; display: inline-flex; }
+.ink-popover {
+  position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px;
+  border: 1px solid var(--ink-line-strong); border-radius: var(--ink-radius); background: var(--ink-surface); box-shadow: var(--ink-shadow);
+  white-space: nowrap; outline: none; transform-origin: top left; animation: ink-popover-in 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.ink-popover.is-end { left: auto; right: 0; transform-origin: top right; }
+.ink-menu { flex-direction: column; align-items: stretch; gap: 2px; padding: 4px; }
+.ink-btn.ink-popitem { justify-content: flex-start; gap: 10px; padding: 0 14px 0 10px; color: var(--ink-fg); }
+.ink-btn.ink-popitem[aria-checked='true'] { background: var(--ink-accent-bg); color: var(--ink-accent); }
+.ink-btn.ink-popitem:active:not(:disabled) { transform: none; }
+@media (hover: hover) and (pointer: fine) { .ink-btn.ink-popitem:hover:not([aria-checked='true']) { background: var(--ink-bg); } }
+.ink-size-preview { display: grid; place-items: center; width: 44px; height: 44px; flex: none; }
+.ink-range { width: 160px; height: 40px; margin: 0; accent-color: var(--ink-accent); cursor: pointer; }
+.ink-range:focus-visible { outline: 2px solid var(--ink-accent); outline-offset: 2px; border-radius: 4px; }
+.ink-size-value { min-width: 3ch; text-align: right; font: 500 12px var(--ink-mono); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+@keyframes ink-popover-in { from { opacity: 0; transform: translateY(-4px) scale(0.97); } }
+
 .ink-scroll { position: relative; display: grid; gap: 8px; min-width: 0; }
 .ink-sheets { display: grid; gap: 12px; min-width: 0; }
 /* a sheet: squared, lined or plain; the ruling is CSS (never in exported images), 40 page units apart */
 .ink-page {
   --ink-rule: color-mix(in srgb, var(--ink-line-strong) 55%, transparent);
-  position: relative; width: 100%; min-height: 120px; border: 1px solid var(--ink-line-strong); border-radius: var(--ink-radius);
+  position: relative; box-sizing: border-box; width: 100%; min-height: 120px; border: 1px solid var(--ink-line-strong); border-radius: var(--ink-radius);
   background-color: var(--ink-surface);
   background-image: linear-gradient(var(--ink-rule) 1px, transparent 1px), linear-gradient(90deg, var(--ink-rule) 1px, transparent 1px);
   background-size: calc(var(--ink-unit, 1px) * 40) calc(var(--ink-unit, 1px) * 40); background-position: -1px -1px;
@@ -105,13 +125,14 @@ export const css = `
 .ink-prompt { flex: 1; min-width: 0; max-height: 26vh; overflow-y: auto; font-size: 1rem; line-height: 1.5; color: var(--ink-emph); }
 .ink-prompt-empty { flex: 1; }
 .ink.is-full .ink-bar { padding: 6px 16px; border-bottom: 1px solid var(--ink-line); }
-/* every touch is the pad's own here (pan, pinch, draw) */
-.ink.is-full .ink-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px)); align-content: start; touch-action: none; }
+/* every touch is the pad's own here (pan, pinch, draw); the gutter is kept so a scrollbar appearing doesn't change
+   the width the page fits */
+.ink.is-full .ink-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px)); align-content: start; touch-action: none; }
 .ink.is-full .ink-page { touch-action: none; }
 .ink.is-full .ink-sheets { margin: 0 auto; }
 .ink.is-full .ink-add { justify-self: center; }
 
-@media (prefers-reduced-motion: reduce) { .ink-btn, .ink-swatch::before { transition: none; } .ink-selbar { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ink-btn, .ink-swatch::before { transition: none; } .ink-selbar, .ink-popover { animation: none; } }
 `;
 
 export function injectStyles(doc = document) {

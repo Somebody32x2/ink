@@ -1,4 +1,4 @@
-import type { Page } from './model.js';
+import type { Page, Stroke } from './model.js';
 import type { Op } from './ops.js';
 
 export interface Pad {
@@ -12,6 +12,11 @@ export interface Pad {
   /** the paper shown */
   readonly sheet: Sheet;
   onChange(fn: (e: { remote: boolean }) => void): () => void;
+  /**
+   * While a stroke is drawn: the stroke so far every ~120 ms (its id is the finished stroke's; read it at once, don't
+   * keep it), or a cancel when a stroke that had drafts is abandoned. The finished stroke comes through onChange.
+   */
+  onDraft(fn: (d: Draft) => void): () => void;
   setPages(pages: Page[]): void;
   applyRemote(ops: Op[]): void;
   images(opts?: { max?: number }): Promise<{ blobs: Blob[]; dropped: number }>;
@@ -36,9 +41,42 @@ export interface PadOptions {
   sheet?: Sheet | null;
   /** an element full screen fills instead of the window (style `.ink.is-full` there with position: absolute) */
   fullHost?: HTMLElement | null;
+  /** a press of the stylus side button over the paper switches the eraser on and off (Android WebView hosts) */
+  buttonToggles?: boolean;
 }
 
 export type Sheet = 'grid' | 'lines' | 'dots' | 'plain';
 
+/** The stroke being drawn (page: its page's id), or a stroke abandoned after drafts of it went out. */
+export type Draft = { page: string; stroke: Stroke; cancel?: undefined } | { cancel: string; page?: undefined; stroke?: undefined };
+
+/** This device's choices, stored as JSON under `prefsKey`. */
+export interface PadPrefs {
+  /** a stylus has drawn here */
+  pen?: boolean;
+  /** a finger draws (default: until a stylus is seen) */
+  finger?: boolean;
+  /** palette indices */
+  color?: number;
+  hlColor?: number;
+  /** the pen's size and the highlighter's width, in units (SIZE_RANGE) */
+  penW?: number;
+  hlW?: number;
+  /** older prefs: an index into model.js SIZES / HL_SIZES, read when penW / hlW are missing */
+  size?: number;
+  hlSize?: number;
+  sheet?: Sheet;
+}
+
+/** The size sliders' bounds, in units. */
+export const SIZE_RANGE: {
+  pen: { min: number; max: number; step: number };
+  hl: { min: number; max: number; step: number };
+};
+
 export function createPad(opts?: PadOptions): Pad;
 export function penSeen(prefsKey?: string): boolean;
+/** The pen's (hl: the highlighter's) size in a prefs record. */
+export function widthOf(prefs: PadPrefs | null | undefined, hl: boolean): number;
+/** A screen point (client px) in page units, from where the page's canvas shows (`rect`) and its height in units. */
+export function toUnits(x: number, y: number, rect: { left: number; top: number; width: number; height: number }, h: number): [number, number];

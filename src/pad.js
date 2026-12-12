@@ -6,20 +6,26 @@
  *   const pad = createPad({ pages, label, header, prefsKey, onFull })
  *       pages: the initial pages (model.js; default one blank page)
  *       label: the pad's accessible name; header: an HTML string or a Node shown above the pages in full screen
- *       prefsKey: localStorage key for this device's choices (default 'ink.prefs'): { pen, finger, color, size,
- *         hlColor, hlSize, sheet }
+ *       prefsKey: localStorage key for this device's choices (default 'ink.prefs'): { pen, finger, color, penW,
+ *         hlColor, hlW, sheet } (penW / hlW: sizes in units; older prefs' size / hlSize indices are still read)
  *       onFull(on): full screen was entered or left
  *       history: full screen adds a history entry, so Back leaves it (default true; false when the host routes Back)
  *       sheet: 'grid' | 'lines' | 'dots' | 'plain': the pad's own paper, kept by the host with the document (a change
  *         of it is a change: onChange); without it the paper is this device's choice
  *       fullHost: an element full screen fills instead of the window (a tab of an app: style `.ink.is-full` in it
  *         with position: absolute)
+ *       buttonToggles: a press of the stylus side button over the paper switches the eraser on and off (for Android
+ *         WebView hosts, which can't tell a held button's touch from a hover; see below)
  *   pad.node              toolbar + pages + 'Add a page' (inject the styles once with injectStyles(), styles.js)
  *   pad.pages             the live pages (read; change them only through the pad)
  *   pad.hasInk            any stroke on any page
  *   pad.version           bumped on every change
  *   pad.sheet             the paper shown ('grid', 'lines', 'dots', 'plain')
  *   pad.onChange(fn) → unsubscribe     fn({ remote }) after every change (remote: it came from applyRemote)
+ *   pad.onDraft(fn) → unsubscribe      while a stroke is drawn, fn({ page, stroke }) every DRAFT_MS (page: its id;
+ *                         stroke: the stroke so far, in memory, with the id it will have once done; read it at once,
+ *                         don't keep it); fn({ cancel: id }) when a stroke that had drafts is abandoned. The finished
+ *                         stroke arrives through onChange as usual. sync.js shows the drafts on other devices.
  *   pad.setPages(pages)   replaces everything (loaded later, say), not undoable
  *   pad.applyRemote(ops)  changes from another device (ops.js), not undoable
  *   pad.images({ max }) → Promise<{ blobs, dropped }>   the pages with ink as PNGs on white, cropped to the ink, tall
@@ -31,25 +37,29 @@
  *
  * In place the toolbar is short: pen, eraser, undo, redo, full screen. Full screen (Escape, Back or Done leave it)
  * shows the header above the pages and every tool:
- *   - pen (5 colors, 3 sizes), highlighter (under the ink), eraser (whole strokes), lasso: circle strokes to select
- *     them, then drag to move, the corner handle to resize, or delete / duplicate / recolor from the bar above them
- *     (Delete or Backspace delete, Escape lets go);
- *   - zoom 50–400 %: pinch, Ctrl + wheel, the − / + buttons, the percentage (back to 100 %), + / − / 0 keys;
- *     a finger pans and flings; two fingers tapped together undo, three redo;
- *   - squared, lined, dotted or plain paper; whether a finger draws; clear everything.
+ *   - pen (5 colors, any size from a slider), highlighter (under the ink, its own size), eraser (whole strokes),
+ *     lasso: circle strokes to select them, then drag to move, the corner handle to resize, or delete / duplicate /
+ *     recolor from the bar above them (Delete or Backspace delete, Escape lets go);
+ *   - zoom 50–400 % of the page fitted to the screen's width: pinch, Ctrl + wheel, the − / + buttons, the percentage
+ *     (back to 100 %), + / − / 0 keys; a finger pans and flings; two fingers tapped together undo, three redo;
+ *   - squared, lined, dotted or plain paper (a menu); whether a finger draws or scrolls; clear everything.
+ * The size and paper buttons open a small popover next to them; a tap outside, Escape or a choice closes it.
  * Anywhere: a stylus always draws; its side button (or eraser end, or the right mouse button) erases while held.
  * A finger draws until a stylus has been seen on the device, then it scrolls (the hand button switches it); while
  * the stylus is near, touches are the palm and are ignored. Pause at the end of a stroke and it snaps to a straight
  * line, which follows the pen until it lifts. Undo / redo (Ctrl+Z, Ctrl+Shift+Z) cover every change made here. A
  * page grows as the writing nears its bottom. Keys in full screen: P pen, H highlighter, E eraser, L lasso.
  *
- * Android WebView note: it drops the stylus side button from touches; with the button held the pen's contact comes
- * as hover moves at buttons 1, which the pad takes as erasing for as long as they last. A host app can rewrite such
- * touches to TOOL_TYPE_ERASER, which arrives here as the eraser end.
+ * Android WebView note: it drops the stylus side button from touches, and with the button held the pen reads the
+ * same touching or hovering. A host app can rewrite such touches to TOOL_TYPE_ERASER, which arrives here as the
+ * eraser end; a host that can't (an Obsidian plugin) passes buttonToggles, so a press switches the eraser on and off.
+ *
+ * Pure helpers (no DOM): widthOf(prefs, hl) the pen's or highlighter's size in a prefs record; toUnits(x, y, rect, h)
+ * a screen point in page units; SIZE_RANGE the size sliders' bounds.
  */
 import {
-  WIDTH, GROW_H, parse, MAX_H, SIZES, HL_SIZES, PALETTE, uid, blankPage, addPoint, strokeBox, hitStroke, traceStroke,
-  imagePlan, unionBox, inLasso, moved, byLayer, printColor, toSVG,
+  WIDTH, GROW_H, parse, MAX_H, SIZES, HL_SIZES, HL_ALPHA, PALETTE, uid, blankPage, addPoint, strokeBox, hitStroke,
+  traceStroke, imagePlan, unionBox, inLasso, moved, byLayer, printColor, toSVG, widthAt,
 } from './model.js';
 import { apply as applyOps } from './ops.js';
 
@@ -96,6 +106,7 @@ const PATHS = {
   copy: 'M9 9h10.5v10.5H9zM5 15V4.5h10.5',
   expand: 'M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6',
   hand: 'M8 13V6.5a1.5 1.5 0 0 1 3 0V12m0-1.5v-5a1.5 1.5 0 0 1 3 0V12m0-4.5a1.5 1.5 0 0 1 3 0V14a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L3.6 14a1.5 1.5 0 0 1 2.4-1.8L8 14.5',
+  slash: 'M4 4l16 16',
   plus: 'M12 5v14M5 12h14',
   minus: 'M5 12h14',
   cross: 'M7 7l10 10M17 7L7 17',
@@ -114,11 +125,33 @@ const HOLD_MS = 550; // a pen held still this long at the end of a stroke straig
 const HOLD_PX = 5;
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 4;
-const FULL_W = 1100; // the widest a page gets in full screen at 100 %
 const SEL_PAD = 10; // units around a selection
-const SIZE_NAMES = ['Fine', 'Medium', 'Bold'];
+const DRAFT_MS = 120; // how often onDraft hears of the stroke being drawn
 const SHEETS = { grid: 'Squared paper', lines: 'Lined paper', dots: 'Dotted paper', plain: 'Plain paper' };
 const SHEET_ORDER = ['grid', 'lines', 'dots', 'plain'];
+// touches and presses on these are theirs (a click), never the paper's
+const CONTROLS = 'button, input, select, textarea, a[href], .ink-selbar, .ink-popover';
+
+/** The size sliders, in units: the pen's `w` and the highlighter's width. */
+export const SIZE_RANGE = { pen: { min: 0.8, max: 8, step: 0.1 }, hl: { min: 6, max: 40, step: 1 } };
+
+/** The pen's (hl: the highlighter's) size in a prefs record: penW / hlW, else an older prefs' 3-step index. */
+export function widthOf(prefs, hl) {
+  const { min, max } = SIZE_RANGE[hl ? 'hl' : 'pen'];
+  const w = Number(hl ? prefs?.hlW : prefs?.penW);
+  if (w > 0) return clamp(w, min, max);
+  const sizes = hl ? HL_SIZES : SIZES;
+  return sizes[hl ? prefs?.hlSize : prefs?.size] ?? sizes[1];
+}
+
+/**
+ * A point on screen (client px) in page units. `rect` is where the page's canvas shows now (getBoundingClientRect:
+ * it already holds the zoom, the scroll, a pinch's transform and the border), `h` the page's height in units: the
+ * canvas is stretched over that box, so this is exactly where ink drawn at the result appears.
+ */
+export function toUnits(x, y, rect, h) {
+  return [((x - rect.left) * WIDTH) / rect.width, ((y - rect.top) * h) / rect.height];
+}
 
 // ---------------------------------------------------------------- the pad
 
@@ -136,7 +169,7 @@ export function penSeen(prefsKey = 'ink.prefs') {
   }
 }
 
-export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null } = {}) {
+export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null, buttonToggles = false } = {}) {
   const readPrefs = () => {
     try {
       return JSON.parse(localStorage.getItem(prefsKey) ?? '{}') ?? {};
@@ -167,12 +200,15 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   let zoom = 1; // full screen only
   let fullZoom = 1; // kept between visits to full screen
   let scale = 0; // css px per unit
+  let edge = 0; // a page's top and bottom borders, px
   let penAt = -Infinity; // last time the stylus was near the paper
   /**
    * The stroke, erasing, lasso, move or resize in progress:
-   * { kind: 'ink'|'erase'|'lasso'|'move'|'scale', id, type, page, view, rect, at, … }
+   * { kind: 'ink'|'erase'|'lasso'|'move'|'scale', id, type, page, view, at, … }
    */
   let active = null;
+  const drafts = new Set(); // onDraft listeners
+  let draftTimer = 0;
   /** The selection: { page, strokes, box } (units) */
   let sel = null;
   /** Full screen: fingers on the paper (id → { x, y }) and the pan or pinch they make */
@@ -187,7 +223,6 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   const fingerDraws = () => prefs.finger ?? !prefs.pen;
   const palm = () => performance.now() - penAt < PALM_MS;
   const colorIndex = () => (tool === 'hl' ? prefs.hlColor ?? HL_DEFAULT : prefs.color ?? 0);
-  const sizeIndex = () => (tool === 'hl' ? prefs.hlSize ?? 1 : prefs.size ?? 1);
 
   // ---- toolbar ----
   const tb = (name, labelText, onclick, { cls, attrs } = {}) =>
@@ -199,22 +234,88 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   const lassoBtn = tb('lasso', 'Lasso: select to move, resize or delete (L)', () => setTool(tool === 'lasso' ? 'pen' : 'lasso'), { cls: 'ink-fullonly', ...pressed });
   const swatches = PALETTE.map((c, i) =>
     el('button', { type: 'button', class: 'ink-swatch', style: { '--ink-swatch': `var(${c.css})` }, 'aria-label': `${c.name}`, title: c.name, 'aria-pressed': 'false', onclick: () => setColor(i) }));
-  const sizeBtn = el('button', { type: 'button', class: 'ink-btn ink-icon ink-tool ink-size', onclick: () => setSize((sizeIndex() + 1) % SIZES.length) }, el('i', { class: 'ink-size-dot' }));
+  // the size: a slider in a popover, with a dot as wide as the line it draws
+  const sizeBtn = el('button', { type: 'button', class: 'ink-btn ink-icon ink-tool ink-size' }, el('i', { class: 'ink-size-dot' }));
+  const sizeDot = el('i', { class: 'ink-size-dot' });
+  const sizeRange = el('input', { type: 'range', class: 'ink-range', oninput: () => setWidth(sizeRange.valueAsNumber, false), onchange: () => setWidth(sizeRange.valueAsNumber, true) });
+  const sizeValue = el('span', { class: 'ink-size-value', 'aria-hidden': 'true' });
+  const sizePop = el('div', { class: 'ink-popover', role: 'dialog' }, el('span', { class: 'ink-size-preview' }, sizeDot), sizeRange, sizeValue);
   const undoBtn = tb('undo', 'Undo (Ctrl+Z; two fingers tapped)', () => undo());
   const redoBtn = tb('redo', 'Redo (Ctrl+Shift+Z; three fingers tapped)', () => redo());
   const zoomOutBtn = tb('minus', 'Zoom out (\u2212)', () => zoomBy(1 / 1.25));
   const zoomLabel = el('button', { type: 'button', class: 'ink-btn ink-quiet ink-zoom', title: 'Back to 100 % (0)', onclick: () => zoomTo(1) }, el('span', { text: '100%' }));
   const zoomInBtn = tb('plus', 'Zoom in (+)', () => zoomBy(1.25));
-  const sheetBtn = tb('grid', 'Squared paper', () => setSheet(SHEET_ORDER[(SHEET_ORDER.indexOf(sheetOf()) + 1) % SHEET_ORDER.length]));
-  const fingerBtn = isTouchDevice() ? tb('hand', 'Draw with a finger', () => setFinger(!fingerDraws()), pressed) : null;
+  // the paper: a menu of the four in a popover
+  const sheetBtn = tb('grid', 'Paper', null);
+  const sheetItems = SHEET_ORDER.map((s) =>
+    el('button', { type: 'button', class: 'ink-btn ink-popitem', role: 'menuitemradio', 'aria-checked': 'false', onclick: () => { setSheet(s); closePop(true); } }, icon(s), el('span', { text: SHEETS[s] })));
+  const menuKeys = (e) => {
+    const n = sheetItems.length;
+    const i = sheetItems.indexOf(e.target);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    sheetItems[(to + n) % n].focus();
+  };
+  const sheetPop = el('div', { class: 'ink-popover ink-menu', role: 'menu', 'aria-label': 'Paper', onkeydown: menuKeys }, sheetItems);
+  // whether a finger draws or scrolls: said plainly, and the hand is struck through while it scrolls
+  const fingerBtn = isTouchDevice() ? tb('hand', 'Finger draws', () => setFinger(!fingerDraws())) : null;
+  fingerBtn?.firstChild.append(svg('path', { class: 'ink-slash', d: PATHS.slash }));
   const clearBtn = tb('trash', 'Clear the paper', () => clearAll());
   const fullBtn = tb('expand', 'Full screen: zoom, lasso, highlighter', () => setFull(true), { cls: 'ink-inlineonly' });
+
+  // ---- popovers: a small panel next to its button; a tap outside it, Escape or a choice closes it ----
+  let pop = null; // the open one: { btn, panel, anchor, focus }
+  function popover(btn, panel, focus) {
+    panel.id = `ink-pop-${uid()}`;
+    panel.hidden = true;
+    panel.tabIndex = -1; // a tap on its background keeps the focus inside (see focusout)
+    btn.setAttribute('aria-haspopup', panel.getAttribute('role'));
+    btn.setAttribute('aria-expanded', 'false');
+    btn.setAttribute('aria-controls', panel.id);
+    const anchor = el('span', { class: 'ink-anchor' }, btn, panel);
+    const p = { btn, panel, anchor, focus };
+    btn.addEventListener('click', () => (pop === p ? closePop(false) : openPop(p)));
+    // Tab past it closes it (a click elsewhere is onOutside's: a button that takes no focus gives no relatedTarget)
+    anchor.addEventListener('focusout', (e) => {
+      if (pop === p && e.relatedTarget && !anchor.contains(e.relatedTarget)) closePop(false);
+    });
+    return anchor;
+  }
+  function openPop(p) {
+    closePop(false);
+    pop = p;
+    p.panel.classList.remove('is-end');
+    p.panel.hidden = false;
+    p.btn.setAttribute('aria-expanded', 'true');
+    paintTools();
+    // from the button's left edge, or from its right one when it would run past the pad
+    if (p.panel.getBoundingClientRect().right > node.getBoundingClientRect().right - 4) p.panel.classList.add('is-end');
+    p.focus()?.focus({ preventScroll: true });
+    node.ownerDocument.addEventListener('pointerdown', onOutside, true);
+  }
+  function closePop(refocus) {
+    const p = pop;
+    if (!p) return;
+    pop = null;
+    p.panel.hidden = true;
+    p.btn.setAttribute('aria-expanded', 'false');
+    node.ownerDocument.removeEventListener('pointerdown', onOutside, true);
+    if (refocus) p.btn.focus({ preventScroll: true });
+  }
+  const onOutside = (e) => {
+    if (pop && !pop.anchor.contains(e.target)) closePop(false);
+  };
+  const sizeAnchor = popover(sizeBtn, sizePop, () => sizeRange);
+  const sheetAnchor = popover(sheetBtn, sheetPop, () => sheetItems[SHEET_ORDER.indexOf(sheetOf())]);
+
   const bar = el('div', { class: 'ink-bar', role: 'toolbar', 'aria-label': `${label} tools` },
     el('div', { class: 'ink-group' }, penBtn, hlBtn, eraserBtn, lassoBtn),
-    el('div', { class: 'ink-group ink-fullonly' }, el('div', { class: 'ink-swatches' }, swatches), sizeBtn),
+    el('div', { class: 'ink-group ink-fullonly' }, el('div', { class: 'ink-swatches' }, swatches), sizeAnchor),
     el('div', { class: 'ink-group' }, undoBtn, redoBtn),
     el('div', { class: 'ink-group ink-fullonly ink-zoomgroup' }, zoomOutBtn, zoomLabel, zoomInBtn),
-    el('div', { class: 'ink-group ink-end' }, el('span', { class: 'ink-fullonly ink-group' }, sheetBtn, fingerBtn, clearBtn), fullBtn));
+    el('div', { class: 'ink-group ink-end' }, el('span', { class: 'ink-fullonly ink-group' }, sheetAnchor, fingerBtn, clearBtn), fullBtn));
 
   const doneBtn = el('button', { type: 'button', class: 'ink-btn ink-primary ink-done', onclick: () => setFull(false) }, el('span', { text: 'Done' }));
   const head = el('div', { class: 'ink-head', hidden: true },
@@ -242,22 +343,26 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     for (const [btn, t] of [[penBtn, 'pen'], [hlBtn, 'hl'], [eraserBtn, 'eraser'], [lassoBtn, 'lasso']]) btn.setAttribute('aria-pressed', String(tool === t));
     const inking = tool === 'pen' || tool === 'hl';
     swatches.forEach((s, i) => s.setAttribute('aria-pressed', String(inking && i === colorIndex())));
-    const size = sizeIndex();
-    sizeBtn.style.setProperty('--ink-dot', `${4 + size * 3}px`);
-    sizeBtn.setAttribute('aria-label', `${tool === 'hl' ? 'Highlighter' : 'Pen'} size: ${SIZE_NAMES[size]}`);
-    sizeBtn.title = sizeBtn.getAttribute('aria-label');
     sizeBtn.disabled = !inking;
+    if (!inking && pop?.btn === sizeBtn) closePop(false);
+    paintSize();
     undoBtn.disabled = !undos.length;
     redoBtn.disabled = !redos.length;
     clearBtn.disabled = !hasInk() && pages.length < 2;
     if (fingerBtn) {
-      fingerBtn.setAttribute('aria-pressed', String(fingerDraws()));
-      fingerBtn.title = fingerDraws() ? 'A finger draws (tap: a finger scrolls)' : 'A finger scrolls (tap: a finger draws)';
+      const draws = fingerDraws();
+      const text = draws ? 'Finger draws' : 'Finger scrolls';
+      fingerBtn.classList.toggle('is-on', draws);
+      fingerBtn.setAttribute('aria-label', text);
+      fingerBtn.title = `${text} (tap to switch)`;
     }
     const sheet = sheetOf();
-    sheetBtn.replaceChildren(icon(sheet));
-    sheetBtn.title = `${SHEETS[sheet]} (tap to change)`;
-    sheetBtn.setAttribute('aria-label', sheetBtn.title);
+    if (node.dataset.sheet !== sheet) {
+      sheetBtn.replaceChildren(icon(sheet));
+      sheetBtn.title = `Paper: ${SHEETS[sheet]}`;
+      sheetBtn.setAttribute('aria-label', sheetBtn.title);
+      sheetItems.forEach((b, i) => b.setAttribute('aria-checked', String(SHEET_ORDER[i] === sheet)));
+    }
     node.dataset.sheet = sheet;
     node.dataset.tool = tool;
     node.classList.toggle('finger-draws', fingerDraws());
@@ -277,15 +382,42 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     clearSelection();
     paintTools();
   }
-  function setSize(i) {
-    prefs = writePrefs(tool === 'hl' ? { hlSize: i } : { size: i });
-    paintTools();
+  /** The size button's dot, the slider and its preview: a dot as wide as the line at this zoom, in its color. */
+  function paintSize() {
+    const hl = tool === 'hl';
+    const { min, max, step } = SIZE_RANGE[hl ? 'hl' : 'pen'];
+    const w = widthOf(prefs, hl);
+    const name = hl ? 'Highlighter size' : 'Pen size';
+    sizeBtn.style.setProperty('--ink-dot', `${Math.round(4 + (12 * (w - min)) / (max - min))}px`);
+    sizeBtn.setAttribute('aria-label', `${name}: ${w}`);
+    sizeBtn.title = sizeBtn.getAttribute('aria-label');
+    sizePop.setAttribute('aria-label', name);
+    sizeRange.setAttribute('aria-label', name);
+    // bounds first: a value outside the old ones would be clamped
+    sizeRange.min = String(min);
+    sizeRange.max = String(max);
+    sizeRange.step = String(step);
+    if (sizeRange.valueAsNumber !== w) sizeRange.value = String(w);
+    sizeValue.textContent = String(w);
+    if (!pop || pop.panel !== sizePop) return;
+    const px = clamp((hl ? w : widthAt(w, 0.5)) * (scale || 1), 2, 44);
+    sizeDot.style.setProperty('--ink-dot', `${px}px`);
+    sizeDot.style.color = colorOf(colorIndex());
+    sizeDot.style.opacity = hl ? String(HL_ALPHA) : '';
+  }
+  /** A size from the slider: shown at once, kept (keep) when the slider lets go. */
+  function setWidth(w, keep) {
+    if (!(w > 0)) return;
+    const patch = tool === 'hl' ? { hlW: w } : { penW: w };
+    prefs = keep ? writePrefs(patch) : { ...prefs, ...patch };
+    paintSize();
   }
   const setFinger = (on) => {
     prefs = writePrefs({ finger: on });
     paintTools();
   };
   const setSheet = (s) => {
+    if (s === sheetOf()) return;
     if (padSheet) {
       padSheet = s;
       changed();
@@ -307,6 +439,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       }, PALM_MS);
     }
     penAt = now;
+    dropGesture();
     if (!prefs.pen) {
       // the first stylus on this device: from now on a finger scrolls (unless chosen otherwise)
       prefs = writePrefs({ pen: true });
@@ -354,7 +487,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     if (!v || !scale) return;
     const cssW = WIDTH * scale;
     const cssH = pg.h * scale;
-    v.node.style.height = `${cssH}px`;
+    v.node.style.height = `${cssH + edge}px`; // border-box: the canvas gets cssH
     const dpr = window.devicePixelRatio || 1;
     const ratio = Math.min(dpr, Math.sqrt(MAX_PX / Math.max(1, cssW * cssH)));
     const w = Math.max(1, Math.round(cssW * ratio));
@@ -367,7 +500,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     }
   }
 
-  /** In full screen the pages are FULL_W (or the screen) wide at 100 %, times the zoom. */
+  /** In full screen the pages fill the screen's width at 100 %, times the zoom. */
   function applyWidth() {
     if (!full) {
       sheets.style.width = '';
@@ -375,13 +508,16 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     }
     const cs = getComputedStyle(scroller);
     const inner = scroller.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    sheets.style.width = `${Math.max(200, Math.min(FULL_W, inner)) * zoom}px`;
+    sheets.style.width = `${Math.max(200, inner) * zoom}px`;
   }
 
+  /** The scale comes from a page's inside (its canvas), borders aside, so ink, input and selection agree. */
   function layout() {
     applyWidth();
-    const width = sheets.clientWidth;
+    const first = views.get(pages[0])?.node;
+    const width = first ? first.clientWidth : sheets.clientWidth;
     if (!width) return;
+    edge = first ? first.offsetHeight - first.clientHeight : 0;
     const next = width / WIDTH;
     const changed = Math.abs(next - scale) > 1e-4;
     scale = next;
@@ -561,11 +697,12 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     flingId = requestAnimationFrame(step);
   }
   function startPinch() {
-    const [a, b] = [...fingers.values()];
+    const two = [...fingers].filter(([, f]) => !f.palm).slice(0, 2);
+    const [a, b] = two.map(([, f]) => f);
     const c0 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     gesture = {
       kind: 'pinch',
-      ids: [...fingers.keys()].slice(0, 2),
+      ids: two.map(([id]) => id),
       c0,
       d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
       z0: zoom,
@@ -613,19 +750,45 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     }
     setZoom(g.z0 * g.k, g.local, g.c);
   }
+  /**
+   * The stylus came near: fingers already on the paper were the palm after all. Their pan or pinch stops where it
+   * is (a pinch's transform undone, no zoom), or it would move the paper under the pen while it writes.
+   */
+  function dropGesture() {
+    if (flingId) stopFling();
+    if (!gesture) return;
+    if (gesture.kind === 'pinch') sheets.style.transform = '';
+    gesture = null;
+    for (const f of fingers.values()) f.palm = true;
+  }
 
   // ---- input ----
   const pressureOf = (e) => (e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5) : 0.5);
   const isEraseButton = (e) => e.button === 2 || e.button === 5 || (e.buttons & 2) !== 0 || (e.buttons & 32) !== 0;
-  // Android WebView (an app like Obsidian) never reports the stylus side button on a touch: with the button held,
-  // the pen's contact comes as hover moves with buttons 1 at pressure 0. Such moves erase (an "air" eraser
-  // gesture), for as long as they last: the eraser is on while the button is held.
+  // Android WebView (an app like Obsidian) never reports the stylus side button on a touch, and with the button held
+  // the pen reads the same touching or hovering (buttons 1, pressure 0). With buttonToggles, a press of the button
+  // over the paper switches between the eraser and the tool before it: one press on, the next off. A press is the
+  // first such move after BUTTON_GAP ms without one (the report flickers while held).
   const sideButton = (e) => e.pointerType === 'pen' && (e.buttons & 1) !== 0 && !e.pressure;
-  const unitsAt = (ev, rect) => [(ev.clientX - rect.left) / scale, (ev.clientY - rect.top) / scale];
+  const BUTTON_GAP = 300;
+  let buttonSeen = -Infinity;
+  let toolBeforeEraser = 'pen';
+  const noteButton = (e) => {
+    if (!buttonToggles || active || !sideButton(e)) return;
+    if (e.timeStamp - buttonSeen > BUTTON_GAP) {
+      if (tool === 'eraser') setTool(toolBeforeEraser);
+      else {
+        toolBeforeEraser = tool;
+        setTool('eraser');
+      }
+    }
+    buttonSeen = e.timeStamp;
+  };
+  // where the canvas shows now, not at pointerdown: the paper may scroll or zoom under a stroke
+  const unitsAt = (ev, v, rect = v.canvas.getBoundingClientRect()) => toUnits(ev.clientX, ev.clientY, rect, v.page.h);
 
-  function onDown(e, { air = false } = {}) {
-    if (destroyed || e.target.closest('button, .ink-selbar')) return;
-    if (active?.air && !air) commit(); // the pen touched down for real
+  function onDown(e) {
+    if (destroyed || e.target.closest(CONTROLS)) return;
     stopFling();
     const type = e.pointerType;
     const pageNode = e.target.closest('.ink-page');
@@ -671,10 +834,9 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     try {
       scroller.setPointerCapture(e.pointerId);
     } catch {}
-    const rect = v.node.getBoundingClientRect();
-    const [x, y] = unitsAt(e, rect);
-    const erase = air || tool === 'eraser' || isEraseButton(e);
-    const base = { id: e.pointerId, type, page: v.page, view: v, rect, at: [x, y], start: [x, y] };
+    const [x, y] = unitsAt(e, v);
+    const erase = tool === 'eraser' || isEraseButton(e);
+    const base = { id: e.pointerId, type, page: v.page, view: v, at: [x, y], start: [x, y] };
     if (!erase && sel) {
       if (e.target.closest('.ink-sel-handle') && sel.page === v.page) {
         active = { ...base, kind: 'scale', s: 1 };
@@ -700,7 +862,8 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       eraseAt(x, y);
     } else {
       const hl = tool === 'hl';
-      const stroke = { id: uid(), c: colorIndex(), w: hl ? HL_SIZES[sizeIndex()] : SIZES[sizeIndex()], p: [], ...(hl ? { k: 1 } : {}) };
+      // its id is final: drafts (onDraft) and the finished stroke are the same stroke to other devices
+      const stroke = { id: uid(), c: colorIndex(), w: widthOf(prefs, hl), p: [], ...(hl ? { k: 1 } : {}) };
       active = { ...base, kind: 'ink', stroke, predicted: [], pressure: pressureOf(e), line: false, holdAt: [e.clientX, e.clientY], holdTimer: 0 };
       addPoint(stroke, x, y, active.pressure);
       armHold();
@@ -735,15 +898,35 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       a.line = true;
       a.predicted = [];
       haptic(10);
+      draftSoon();
       schedule();
     }, HOLD_MS);
   }
 
+  // ---- drafts: the stroke being drawn, for other devices (onDraft) ----
+  function draftSoon() {
+    if (drafts.size && !draftTimer) draftTimer = setTimeout(sendDraft, DRAFT_MS);
+  }
+  function sendDraft() {
+    draftTimer = 0;
+    const a = active;
+    if (a?.kind !== 'ink' || !a.stroke.p.length) return;
+    a.drafted = true;
+    for (const fn of drafts) fn({ page: a.page.id, stroke: a.stroke });
+  }
+  /** The stroke is done (kept: onChange tells of it) or abandoned (its drafts are taken back). */
+  function endDraft(a, kept) {
+    clearTimeout(draftTimer);
+    draftTimer = 0;
+    if (!kept && a.drafted) for (const fn of drafts) fn({ cancel: a.stroke.id });
+  }
+
   function take(e) {
     const a = active;
+    const rect = a.view.canvas.getBoundingClientRect();
     const list = (typeof e.getCoalescedEvents === 'function' && e.getCoalescedEvents()) || [];
     for (const ev of list.length ? list : [e]) {
-      const [x, y] = unitsAt(ev, a.rect);
+      const [x, y] = unitsAt(ev, a.view, rect);
       a.at = [x, y];
       if (a.kind === 'erase') eraseAt(x, y);
       else if (a.kind === 'lasso') {
@@ -768,7 +951,10 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
         armHold();
       }
       const predicted = (typeof e.getPredictedEvents === 'function' && e.getPredictedEvents()) || [];
-      a.predicted = predicted.slice(0, 3).map((ev) => unitsAt(ev, a.rect));
+      a.predicted = predicted.slice(0, 3).map((ev) => unitsAt(ev, a.view, rect));
+    }
+    if (a.kind === 'ink') {
+      draftSoon();
     } else if (a.kind === 'move') {
       const [x0, y0, x1, y1] = sel.box;
       a.dx = clamp(a.at[0] - a.start[0], -x0, WIDTH - x1);
@@ -800,11 +986,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   function onMove(e) {
     if (e.pointerType === 'pen') {
       notePen();
-      if (active?.air && e.pointerId === active.id && !sideButton(e)) commit();
-      else if (!active && sideButton(e)) {
-        onDown(e, { air: true });
-        if (active) active.air = true;
-      }
+      noteButton(e);
     }
     const f = fingers.get(e.pointerId);
     if (f) {
@@ -846,6 +1028,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     if (!a) return;
     active = null;
     clearTimeout(a.holdTimer);
+    if (a.kind === 'ink') endDraft(a, false);
     // put back anything erased by the abandoned gesture
     if (a.kind === 'erase') for (const [i, s] of a.erased.reverse()) a.page.strokes.splice(i, 0, s);
     dirty.add(a.page);
@@ -869,7 +1052,12 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     if (a.kind === 'erase') {
       if (a.erased.length) record({ t: 'erase', page: a.page, items: a.erased });
     } else if (a.kind === 'ink') {
+      endDraft(a, a.stroke.p.length > 0);
       if (a.stroke.p.length) {
+        // a draft of this stroke may have come back (a whole document adopted mid-stroke): this one replaces it
+        const n = a.page.strokes.length;
+        if (a.drafted) a.page.strokes = a.page.strokes.filter((s) => s.id !== a.stroke.id);
+        if (a.page.strokes.length !== n) dirty.add(a.page);
         a.page.strokes.push(a.stroke);
         if (a.stroke.k === 1) dirty.add(a.page); // under the ink: redraw the page
         else drawStrokeOn(a.page, a.stroke);
@@ -1062,6 +1250,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   let overflowBefore = '';
   function setFull(on, { fromHistory = false } = {}) {
     if (on === full) return;
+    closePop(false);
     if (active) cancelActive();
     stopFling();
     gesture = null;
@@ -1107,9 +1296,11 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   // screen the paper handles every touch itself (pan, pinch)
   // A touch the paper takes doesn't reach the host either: an app's own touch gestures (Obsidian opens its side
   // panels on a sideways swipe) would otherwise act on every stroke.
+  // Touches on controls (the selection's bar, a page's remove button) are left alone: cancelling them cancels the
+  // click a tap makes.
   const claimed = new Set();
   const onTouchStart = (e) => {
-    if (e.target.closest?.('button')) return;
+    if (e.target.closest?.(CONTROLS)) return;
     let claim = full;
     if (!full && e.target.closest?.('.ink-page')) {
       const stylus = [...e.changedTouches].some((t) => t.touchType === 'stylus') || active?.type === 'pen';
@@ -1121,7 +1312,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     for (const t of e.changedTouches) claimed.add(t.identifier);
   };
   const onTouchRest = (e) => {
-    const mine = full || [...e.changedTouches].some((t) => claimed.has(t.identifier));
+    const mine = [...e.changedTouches].some((t) => claimed.has(t.identifier)) || (full && !e.target.closest?.(CONTROLS));
     if (e.type !== 'touchmove') for (const t of e.changedTouches) claimed.delete(t.identifier);
     if (!mine) return;
     if (e.cancelable) e.preventDefault();
@@ -1142,7 +1333,8 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key;
     let used = true;
-    if (mod && (k === 'z' || k === 'Z')) {
+    if (k === 'Escape' && pop) closePop(true);
+    else if (mod && (k === 'z' || k === 'Z')) {
       if (e.shiftKey) redo();
       else undo();
     } else if (mod && (k === 'y' || k === 'Y')) redo();
@@ -1177,9 +1369,6 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   const onContextMenu = (e) => {
     if (node.classList.contains('pen-near')) e.preventDefault();
   };
-  scroller.addEventListener('pointerleave', (e) => {
-    if (active?.air && e.pointerId === active.id) commit();
-  });
   document.addEventListener('contextmenu', onContextMenu, true);
   node.addEventListener('keydown', onKey);
   scheme.addEventListener('change', onScheme);
@@ -1260,6 +1449,10 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    onDraft(fn) {
+      drafts.add(fn);
+      return () => drafts.delete(fn);
+    },
     get sheet() {
       return sheetOf();
     },
@@ -1267,14 +1460,17 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       if (destroyed) return;
       if (full) setFull(false);
       destroyed = true;
+      closePop(false);
       cancelAnimationFrame(frameId);
       stopFling();
       clearTimeout(nearTimer);
+      clearTimeout(draftTimer);
       if (active) clearTimeout(active.holdTimer);
       watcher.disconnect();
       scheme.removeEventListener('change', onScheme);
       document.removeEventListener('contextmenu', onContextMenu, true);
       listeners.clear();
+      drafts.clear();
     },
   };
 }
