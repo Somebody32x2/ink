@@ -101,8 +101,17 @@ are a double click, which does what this device chose in full screen's **⋯** m
 seen): **Cycle colors**, **Cycle tools** or **Off**. The chosen cycle folds out under its choice as a checklist of the
 colors or tools in it, in toolbar order, at least two. In place only the pen and the eraser are in a tool cycle. The
 new color or tool shows for a moment above the pen. Whatever the first press erased comes back, and the second press
-erases nothing. The choices are kept per device under `buttonKey` (`'ink.button'` by default) as
-`{ double, colors, tools }`, one record for every pad that uses the key.
+erases nothing.
+
+The menu's last item, **Triple click: colors ↔ tools**, is off by default. When it is on, three quick presses
+(each within 350 ms of the one before, no writing between) switch the double click to the other cycle and move on
+once in it. The indicator names both, as in "Tools · Highlighter", and the menu shows the new choice. The cost is
+that a double click then waits 350 ms after its second press for a third (writing cuts the wait short). With the
+setting off, a double click acts at once, as before. A hold is still one press however long it lasts, because
+presses count from where they start. With the double click off, the setting does nothing.
+
+The choices are kept per device under `buttonKey` (`'ink.button'` by default) as `{ double, colors, tools, triple }`,
+one record for every pad that uses the key.
 
 How a page sees the button depends on the host:
 
@@ -115,8 +124,10 @@ How a page sees the button depends on the host:
   or the pen leaves the paper, the tool from before comes back.
 
 `readPen(e, touching)` turns a pointer event into what it says about the button (`held`, `contact`).
-`buttonWatch({ gap, flicker })` turns those into `press`, `double` and `release` (a gap shorter than `flicker` between
-two reports of the button held counts as the same press). Both are pure, so a host can test its own event sequences.
+`buttonWatch({ gap, flicker, triple })` turns those into `press`, `double` and `release`. A gap shorter than `flicker`
+between two reports of the button held counts as the same press. With `triple`, it also gives `second` (a double
+waiting for a third press), `triple`, and the waiting `double` from `settle(t)` once `t` reaches `due`. Both are pure,
+so a host can test its own event sequences.
 
 ## File format, version 1
 

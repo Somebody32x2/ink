@@ -77,6 +77,7 @@ export const css = `
 @keyframes ink-popover-in { from { opacity: 0; transform: translateY(-4px) scale(0.97); } }
 /* the pen button's menu: the double click's choices, the chosen cycle's colors or tools folded out under it */
 .ink-menu-head { padding: 6px 10px 4px; font: 500 12px var(--ink-font); color: var(--ink-muted); }
+.ink-menu-rule { height: 1px; margin: 4px 6px; background: var(--ink-line); }
 .ink-popitem > .ink-ico:last-child:not(:first-child) { margin-left: auto; transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 .ink-popitem[aria-expanded='false'] > .ink-ico:last-child { transform: rotate(-90deg); }
 .ink-fold { display: flex; flex-direction: column; gap: 2px; margin: 0 0 4px 16px; padding-left: 6px; border-left: 1px solid var(--ink-line); }

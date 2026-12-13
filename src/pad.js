@@ -9,7 +9,7 @@
  *       prefsKey: localStorage key for this device's choices (default 'ink.prefs'): { pen, finger, color, penW,
  *         hlColor, hlW, sheet } (penW / hlW: sizes in units; older prefs' size / hlSize indices are still read)
  *       buttonKey: localStorage key for this device's side button choices, shared by every pad that names it
- *         (default 'ink.button'): { double: 'colors' | 'tools' | 'off', colors, tools } (buttonPrefs)
+ *         (default 'ink.button'): { double: 'colors' | 'tools' | 'off', colors, tools, triple } (buttonPrefs)
  *       onFull(on): full screen was entered or left
  *       history: full screen adds a history entry, so Back leaves it (default true; false when the host routes Back)
  *       sheet: 'grid' | 'lines' | 'dots' | 'plain': the pad's own paper, kept by the host with the document (a change
@@ -61,11 +61,14 @@
  *     (back to 100 %), + / − / 0 keys; a finger pans and flings; two fingers tapped together undo, three redo;
  *   - squared, lined, dotted or plain paper (a menu); whether a finger draws or scrolls; clear everything;
  *   - ⋯ (once a stylus has been seen): what a double click of the side button does: cycle colors, cycle tools (the
- *     chosen ones fold out under it, at least two) or nothing.
+ *     chosen ones fold out under it, at least two) or nothing; and whether a triple click switches it between colors
+ *     and tools (off by default).
  * The size, paper and ⋯ buttons open a small popover next to them; a tap outside, Escape or a choice closes it.
  * Anywhere: a stylus always draws; its side button (or eraser end, or the right mouse button) erases while held. Two
  * quick presses of the side button (DOUBLE_MS from press to press, no writing between) are a double click: the next
  * color or tool of the device's cycle, named for a moment above the pen; what the first press erased comes back.
+ * With the triple click on, a double waits DOUBLE_MS after its second press for a third: three quick presses switch
+ * the double click to the other cycle (colors ↔ tools, kept) and move on once in it ("Tools · Highlighter").
  * A finger draws until a stylus has been seen on the device, then it scrolls (the hand button switches it); while
  * the stylus is near, touches are the palm and are ignored. Hold the pen still at the end of a stroke (HOLD_MS) and
  * it snaps to the shape it was drawn as: a straight line, a circle, an ellipse, a rectangle, a triangle or another
@@ -147,6 +150,7 @@ const PATHS = {
   dots: 'M4.5 4.5h15v15h-15zM9.5 9.5h.01M14.5 9.5h.01M9.5 14.5h.01M14.5 14.5h.01',
   plain: 'M4.5 4.5h15v15h-15z',
   more: 'M6 10.9a1.1 1.1 0 1 1 0 2.2a1.1 1.1 0 1 1 0-2.2zM12 10.9a1.1 1.1 0 1 1 0 2.2a1.1 1.1 0 1 1 0-2.2zM18 10.9a1.1 1.1 0 1 1 0 2.2a1.1 1.1 0 1 1 0-2.2z',
+  swap: 'M5 9h13.5M15 5.5L18.5 9 15 12.5M19 15H5.5M9 11.5L5.5 15 9 18.5',
 };
 const icon = (name) => svg('svg', { class: 'ink-ico', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' }, svg('path', { d: PATHS[name] }));
 
@@ -192,8 +196,9 @@ const BUTTON_DEFAULTS = { double: 'colors', colors: [0, 1, 2], tools: ['pen', 'e
 
 /**
  * This device's side button choices from what was stored (anything: missing, old, garbage):
- * { double: 'colors' | 'tools' | 'off', colors: palette indices, tools: TOOLS }, each list in toolbar order, without
- * repeats, at least two long (else the default list).
+ * { double: 'colors' | 'tools' | 'off', colors: palette indices, tools: TOOLS, triple: boolean }, each list in
+ * toolbar order, without repeats, at least two long (else the default list); triple (off unless stored true): a
+ * triple click switches the double click between colors and tools.
  */
 export function buttonPrefs(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
@@ -206,6 +211,7 @@ export function buttonPrefs(raw) {
     double: ['colors', 'tools', 'off'].includes(r.double) ? r.double : BUTTON_DEFAULTS.double,
     colors: pick(r.colors, PALETTE.map((_, i) => i), BUTTON_DEFAULTS.colors),
     tools: pick(r.tools, TOOLS, BUTTON_DEFAULTS.tools),
+    triple: r.triple === true,
   };
 }
 
@@ -234,31 +240,51 @@ export function readPen(e, touching = false) {
 }
 
 /**
- * Presses of the side button from readPen's samples, for holding it and double clicking it:
- *   const w = buttonWatch({ gap, flicker })
- *   w.feed({ t, held, contact }) → 'press' | 'double' | 'release' | null
+ * Presses of the side button from readPen's samples, for holding it and double (or triple) clicking it:
+ *   const w = buttonWatch({ gap, flicker, triple })
+ *   w.feed({ t, held, contact }) → 'press' | 'double' | 'second' | 'triple' | 'release' | null
  *     press    the button went down (a press before it, if any, is over)
  *     double   the same, starting at most `gap` ms after the last press started, with no contact between (a third
  *              quick press starts over: a press)
  *     release  the button is up: `flicker` ms of samples without it, or the tip drawing
+ *   With w.triple (an option, or set any time; a function is asked at each click's first press, and a click keeps
+ *   what it was then) the second quick press is
+ *   'second' instead of 'double': a double waiting `gap` ms for a third. A third press within `gap` of the second,
+ *   with no contact between, is 'triple'; otherwise w.settle(t) gives the 'double' once t is past w.due.
+ *   w.settle(t, force) → 'double' | null   the waiting double, at or after w.due (force: now, say when the tip
+ *              touches or the pen leaves); call it before each feed and when w.due comes
+ *   w.due      when the waiting double is decided (Infinity when none waits)
  *   w.down     the button is held
- *   w.reset()  forgets the button (the pen left the paper)
+ *   w.reset()  forgets the button (the pen left the paper; settle first)
  * Samples without the button that are followed by one with it within `flicker` ms are the report flickering: the
- * press goes on. Times are ms on one clock (event timeStamps).
+ * press goes on. A held button is one press however long it lasts: presses count from where they start. Times are
+ * ms on one clock (event timeStamps).
  */
-export function buttonWatch({ gap = DOUBLE_MS, flicker = FLICKER_MS } = {}) {
+export function buttonWatch({ gap = DOUBLE_MS, flicker = FLICKER_MS, triple = false } = {}) {
   let down = false;
   let upAt = -Infinity; // the first sample without the button since it was last seen held
   let pressAt = -Infinity; // when the last press started (a double's second press clears it)
+  let secondAt = -Infinity; // when a double waiting for a third press started its second press
   let touched = false; // the tip drew since the last press
+  let tripleOn = triple; // for the click begun by the last press
   return {
+    triple,
     get down() {
       return down;
+    },
+    get due() {
+      return secondAt === -Infinity ? Infinity : secondAt + gap;
+    },
+    settle(t, force = false) {
+      if (secondAt === -Infinity || (!force && t < secondAt + gap)) return null;
+      secondAt = -Infinity;
+      return 'double';
     },
     reset() {
       down = false;
       upAt = -Infinity;
       pressAt = -Infinity;
+      secondAt = -Infinity;
     },
     feed({ t, held, contact }) {
       if (contact) touched = true;
@@ -270,10 +296,22 @@ export function buttonWatch({ gap = DOUBLE_MS, flicker = FLICKER_MS } = {}) {
         }
         down = true;
         upAt = -Infinity;
-        const double = !touched && t - pressAt <= gap;
-        pressAt = double ? -Infinity : t;
+        const quick = !touched;
         touched = false;
-        return double ? 'double' : 'press';
+        if (secondAt !== -Infinity && quick && t - secondAt <= gap) {
+          secondAt = -Infinity;
+          return 'triple';
+        }
+        secondAt = -Infinity;
+        if (quick && t - pressAt <= gap) {
+          pressAt = -Infinity;
+          if (!tripleOn) return 'double';
+          secondAt = t;
+          return 'second';
+        }
+        pressAt = t;
+        tripleOn = typeof this.triple === 'function' ? this.triple() : this.triple;
+        return 'press';
       }
       if (!down) return null;
       if (upAt === -Infinity) upAt = t;
@@ -434,9 +472,12 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   const toolChecks = TOOLS.map((t) => checkItem('tools', t, TOOL_NAMES[t], icon(t === 'hl' ? 'highlighter' : t)));
   const colorFold = el('div', { class: 'ink-fold', role: 'group', 'aria-label': 'Colors in the cycle' }, colorChecks);
   const toolFold = el('div', { class: 'ink-fold', role: 'group', 'aria-label': 'Tools in the cycle' }, toolChecks);
+  const tripleItem = el('button', { type: 'button', class: 'ink-btn ink-popitem ink-check ink-triple', role: 'menuitemcheckbox', 'aria-checked': 'false',
+    onclick: () => setButton({ triple: !buttonPrefs(readButton()).triple }) }, icon('swap'), el('span', { text: 'Triple click: colors \u2194 tools' }));
   const morePop = el('div', { class: 'ink-popover ink-menu', role: 'menu', 'aria-label': 'Pen button', onkeydown: menuKeys },
     el('div', { class: 'ink-menu-head', role: 'presentation', text: 'Double click' }),
-    doubleItems[0], colorFold, doubleItems[1], toolFold, doubleItems[2]);
+    doubleItems[0], colorFold, doubleItems[1], toolFold, doubleItems[2],
+    el('div', { class: 'ink-menu-rule', role: 'separator' }), tripleItem);
   function setButton(patch) {
     writeButton({ ...buttonPrefs(readButton()), ...patch });
     paintButton();
@@ -465,6 +506,9 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       b.disabled = on && list.length <= 2; // the last two stay
       b.title = b.disabled ? 'At least two stay in the cycle' : '';
     }
+    tripleItem.setAttribute('aria-checked', String(bp.triple));
+    tripleItem.disabled = bp.double === 'off'; // it switches the double click's cycle: none to switch
+    tripleItem.title = tripleItem.disabled ? 'The double click is off' : 'Three quick presses: the double click cycles the other one, and moves on once';
     moreBtn.title = `Pen button: double click ${bp.double === 'off' ? 'does nothing' : bp.double === 'colors' ? 'cycles colors' : 'cycles tools'}`;
     moreBtn.setAttribute('aria-label', moreBtn.title);
   }
@@ -514,7 +558,8 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   };
   const sizeAnchor = popover(sizeBtn, sizePop, () => sizeRange);
   const sheetAnchor = popover(sheetBtn, sheetPop, () => sheetItems[SHEET_ORDER.indexOf(sheetOf())]);
-  const moreAnchor = popover(moreBtn, morePop, () => morePop.querySelector('[aria-checked="true"]'));
+  // opened: the choices as stored now (another pad, or a triple click, may have changed them)
+  const moreAnchor = popover(moreBtn, morePop, () => (paintButton(), morePop.querySelector('[aria-checked="true"]')));
   paintButton();
 
   const prompt = (cls) => el('div', { class: cls, html: typeof header === 'string' ? header : null }, typeof header === 'string' ? null : header);
@@ -1047,18 +1092,30 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   // WebView without such an app (Obsidian) reports it only as moves at buttons 1 with no pressure and no contact,
   // touching or hovering alike; with hoverButton such moves erase while the button is held (the eraser shows on),
   // which is as close to "erase while held" as the page can see.
-  const watch = buttonWatch();
+  // the triple click waits for a third press only where it can do something
+  const watch = buttonWatch({
+    triple: () => {
+      const bp = buttonPrefs(readButton());
+      return bp.triple && bp.double !== 'off';
+    },
+  });
   /** the button's hold: { before: the tool to go back to, quiet: a double's second press (it does nothing more) } */
   let hold = null;
   /** the erase made with the button's last press, if it let go soon enough to be half a double: { op } */
   let buttonErase = null;
   let pressAt = -Infinity;
+  // with the triple click on, a double waits DOUBLE_MS after its second press for a third (watch.settle)
+  let settleTimer = 0;
+  const settle = (t, force) => {
+    if (watch.settle(t, force)) doubleClick();
+  };
   const noteButton = (e) => {
     const s = readPen(e, !!active && active.id === e.pointerId && !active.air);
     if (!s) return;
+    settle(e.timeStamp, s.contact); // the tip writing: a waiting double is a double
     const ev = watch.feed({ t: e.timeStamp, ...s });
     if (ev === 'release') letGo();
-    else if (ev === 'press' || ev === 'double') {
+    else if (ev) {
       if (hold) letGo();
       if (ev === 'press') {
         pressAt = e.timeStamp;
@@ -1066,12 +1123,15 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
         hold = { before: tool, quiet: false };
         if (hoverButton) setTool('eraser');
       } else {
-        // the first press was half of this: what it erased comes back, and this press erases nothing
+        // the first press was half of a click: what it erased comes back, and this press (and a third) erases nothing
         if (buttonErase) takeBack(buttonErase.op);
         buttonErase = null;
         if (active?.button) cancelActive();
         hold = { before: tool, quiet: true };
-        doubleClick();
+        clearTimeout(settleTimer);
+        if (ev === 'double') doubleClick();
+        else if (ev === 'triple') tripleClick();
+        else settleTimer = setTimeout(() => settle(0, true), DOUBLE_MS);
       }
     }
     if (hoverButton && s.held && hold && !hold.quiet && !(active && !active.air)) airMove(e);
@@ -1107,21 +1167,32 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     apply(op, true);
     changed();
   }
-  /** Two quick presses: the next color or tool of this device's cycle, and a word of it near the pen. */
-  function doubleClick() {
+  /**
+   * Two quick presses: the next color or tool of this device's cycle (`mode`: the one chosen), and a word of it near
+   * the pen (`named`: the cycle's name before it, after a triple click).
+   */
+  function doubleClick(mode = buttonPrefs(readButton()).double, named = false) {
     const bp = buttonPrefs(readButton());
-    if (bp.double === 'colors') {
+    if (mode === 'colors') {
       if (tool !== 'pen' && tool !== 'hl') setTool('pen');
       const c = nextInCycle(bp.colors, colorIndex());
       setColor(c);
-      flash(PALETTE[c].name, { color: c });
-    } else if (bp.double === 'tools') {
+      flash(named ? `Colors \u00b7 ${PALETTE[c].name}` : PALETTE[c].name, { color: c });
+    } else if (mode === 'tools') {
       const list = bp.tools.filter((t) => full || t === 'pen' || t === 'eraser');
       if (!list.length) return;
       const t = nextInCycle(list, tool);
       setTool(t);
-      flash(TOOL_NAMES[t], { icon: t === 'hl' ? 'highlighter' : t });
+      flash(named ? `Tools \u00b7 ${TOOL_NAMES[t]}` : TOOL_NAMES[t], { icon: t === 'hl' ? 'highlighter' : t });
     }
+  }
+  /** Three quick presses (the triple click on): the double click cycles the other of colors and tools, from now on. */
+  function tripleClick() {
+    const bp = buttonPrefs(readButton());
+    if (!bp.triple || bp.double === 'off') return;
+    const mode = bp.double === 'colors' ? 'tools' : 'colors';
+    setButton({ double: mode });
+    doubleClick(mode, true);
   }
   // where the canvas shows now, not at pointerdown: the paper may scroll or zoom under a stroke
   const unitsAt = (ev, v, rect = v.canvas.getBoundingClientRect()) => toUnits(ev.clientX, ev.clientY, rect, v.page.h);
@@ -1368,6 +1439,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   /** The pen left the paper: the button's hold ends with it (it may come back without the button). */
   function onLeave(e) {
     if (e.pointerType !== 'pen' || (active && !active.air)) return;
+    settle(0, true);
     watch.reset();
     if (hold) letGo();
   }
@@ -1895,6 +1967,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       clearTimeout(nearTimer);
       clearTimeout(draftTimer);
       clearTimeout(flashTimer);
+      clearTimeout(settleTimer);
       active?.hold?.stop();
       watcher.disconnect();
       scheme.removeEventListener('change', onScheme);

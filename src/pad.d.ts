@@ -103,6 +103,8 @@ export interface ButtonPrefs {
   colors: number[];
   /** the tools cycled (in toolbar order, at least two; in place only pen and eraser) */
   tools: Tool[];
+  /** a triple click switches `double` between 'colors' and 'tools' and moves on once (default false) */
+  triple: boolean;
 }
 export type Tool = 'pen' | 'hl' | 'eraser' | 'lasso';
 export const TOOLS: Tool[];
@@ -121,9 +123,18 @@ export function nextInCycle<T>(list: T[], current: T): T;
  * touches without the button. `touching`: a contact of this pen is in progress.
  */
 export function readPen(e: { type: string; pointerType: string; buttons: number; pressure: number }, touching?: boolean): { held: boolean; contact: boolean } | null;
-/** Presses of the side button from readPen's samples (t: ms). */
-export function buttonWatch(opts?: { gap?: number; flicker?: number }): {
-  feed(s: { t: number; held: boolean; contact: boolean }): 'press' | 'double' | 'release' | null;
+/**
+ * Presses of the side button from readPen's samples (t: ms). With `triple` (counted from a click's first press) the
+ * second quick press is 'second', a double waiting `gap` ms for a third ('triple'); settle(t) gives the 'double' at
+ * or after `due` (force: at once). Call settle before each feed and when `due` comes.
+ */
+export function buttonWatch(opts?: { gap?: number; flicker?: number; triple?: boolean | (() => boolean) }): {
+  feed(s: { t: number; held: boolean; contact: boolean }): 'press' | 'double' | 'second' | 'triple' | 'release' | null;
+  settle(t: number, force?: boolean): 'double' | null;
+  /** a function is asked at each click's first press */
+  triple: boolean | (() => boolean);
+  /** when the waiting double is decided (Infinity when none waits) */
+  readonly due: number;
   readonly down: boolean;
   reset(): void;
 };
