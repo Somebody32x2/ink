@@ -74,6 +74,22 @@ export const css = `
 .ink-range:focus-visible { outline: 2px solid var(--ink-accent); outline-offset: 2px; border-radius: 4px; }
 .ink-size-value { min-width: 3ch; text-align: right; font: 500 12px var(--ink-mono); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 @keyframes ink-popover-in { from { opacity: 0; transform: translateY(-4px) scale(0.97); } }
+/* the pen button's menu: the double click's choices, the chosen cycle's colors or tools folded out under it */
+.ink-menu-head { padding: 6px 10px 4px; font: 500 12px var(--ink-font); color: var(--ink-muted); }
+.ink-popitem > .ink-ico:last-child:not(:first-child) { margin-left: auto; transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ink-popitem[aria-expanded='false'] > .ink-ico:last-child { transform: rotate(-90deg); }
+.ink-fold { display: flex; flex-direction: column; gap: 2px; margin: 0 0 4px 16px; padding-left: 6px; border-left: 1px solid var(--ink-line); }
+.ink-btn.ink-check { min-height: 36px; }
+.ink-btn.ink-check:disabled { opacity: 0.7; cursor: default; }
+.ink-dot { display: block; width: 12px; height: 12px; margin: 0 2.5px; flex: none; border-radius: 50%; background: var(--ink-swatch); }
+/* what a double click chose, for a moment, above the pen */
+.ink-flash {
+  position: absolute; z-index: 5; left: 0; top: 0; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 10px;
+  border: 1px solid var(--ink-line-strong); border-radius: 999px; background: var(--ink-surface); box-shadow: var(--ink-shadow);
+  color: var(--ink-fg); font: 500 13px var(--ink-font); white-space: nowrap; pointer-events: none;
+}
+.ink-flash.is-on { animation: ink-flash 1100ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+@keyframes ink-flash { 0% { opacity: 0; scale: 0.96; } 12% { opacity: 1; scale: 1; } 78% { opacity: 1; } 100% { opacity: 0; } }
 
 .ink-scroll { position: relative; display: grid; gap: 8px; min-width: 0; }
 .ink-sheets { display: grid; gap: 12px; min-width: 0; }
@@ -165,7 +181,7 @@ export const css = `
 .ink.is-full .ink-sheets { margin: 0 auto; }
 .ink.is-full .ink-add { justify-self: center; }
 
-@media (prefers-reduced-motion: reduce) { .ink-btn, .ink-swatch::before, .ink-brief > .ink-ico { transition: none; } .ink-selbar, .ink-popover, .ink-brief-text { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ink-btn, .ink-swatch::before, .ink-brief > .ink-ico, .ink-popitem > .ink-ico { transition: none; } .ink-selbar, .ink-popover, .ink-brief-text, .ink-flash.is-on { animation: none; } }
 `;
 
 export function injectStyles(doc = document) {

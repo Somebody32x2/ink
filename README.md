@@ -29,7 +29,7 @@ pad.onChange(() => save(stringify(pad.pages)));
 ## The pad
 
 - **Pen first.** A stylus always draws, with its pressure. Its side button (or its eraser end, or the right mouse
-  button) erases while held. A finger draws until a stylus has been seen on the device; after that it scrolls (the
+  button) erases while held, and a double click of it cycles colors or tools (see "The side button" below). A finger draws until a stylus has been seen on the device; after that it scrolls (the
   hand button switches it, and says which: "Finger draws" or "Finger scrolls", the hand struck through). While the
   stylus is near, touches count as the palm and are ignored, and a pan or pinch the palm had started stops.
 - **In place**, the toolbar is short: pen, eraser, undo, redo and full screen.
@@ -42,8 +42,9 @@ pad.onChange(() => save(stringify(pad.pages)));
   - tap two fingers to undo, three to redo;
   - squared, lined, dotted or plain paper from a menu (the device's choice, or the document's with `sheet`); keys
     P / H / E / L choose a tool.
+  - **⋯**: what a double click of the side button does (below).
 
-  The size and paper buttons open a small popover next to them, with a preview dot as wide as the line; a tap
+  The size, paper and ⋯ buttons open a small popover next to them, with a preview dot as wide as the line; a tap
   outside, Escape or a choice closes it.
 
   `chrome: 'compact'` gives the paper the most room: a single row at the top instead of a header row above the
@@ -66,11 +67,16 @@ pad.onChange(() => save(stringify(pad.pages)));
 - **Material:** `material` (an HTML string or a Node) is printed at the top of the first page, under the ink: the
   problem, its figure, its options, to write next to. It is laid out `materialWidth` CSS px wide (640 by default), shown at
   `materialSize` of the page's width (1 by default; less leaves room to write beside it) and scaled with the page like the ink, so writing beside it lines up on a laptop and a tablet and at every zoom. It is
-  not part of the document: the pen and the eraser never touch it, and `images()` and `svg()` leave it out. The first
+  not part of the document: the pen and the eraser never touch it, and `svg()` and `images()` leave it out (unless
+  you pass `images({ material: true })`). The first
   page grows to leave `materialRoom` units (480) under it; that height is a change like any other, so it syncs.
   Its text uses `--ink-emph` on `--ink-surface`, so it follows the theme.
 - **Export:** `pad.images({ max })` gives PNGs on white, cropped to the ink, with tall pages cut between lines of
-  writing (sized for vision models). `pad.svg()` gives SVG.
+  writing (sized for vision models). With `material: true`, the first page's images also show the material under the
+  ink, where it sits on the page, and the crop includes it. That's for a reader who needs the question the writing
+  answers (circled options, arrows to a figure). It is drawn from a copy with its styles inlined, in an SVG
+  `foreignObject`. A dark theme's material is inverted onto the white. Pictures the page can't read, and web fonts,
+  stay out. If the browser won't export it at all, you get ink alone. `pad.svg()` gives SVG.
 - **Drafts:** `pad.onDraft(fn)` hears of the stroke being drawn, about every 120 ms: `{ page, stroke }` with the id
   the finished stroke will have, or `{ cancel: id }` when a stroke is abandoned after drafts of it (the palm, say).
   The finished stroke comes through `onChange` as every edit does. Live sync uses it.
@@ -78,11 +84,29 @@ pad.onChange(() => save(stringify(pad.pages)));
 The device's choices (pen seen, finger, colors, sizes, paper) are kept in `localStorage` under `prefsKey`. Sizes are
 `penW` and `hlW` in units; older prefs that stored a size index (`size`, `hlSize`) still read as before.
 
-Android WebView drops the stylus side button from touches, and with the button held the pen reads the same touching
-or hovering (`buttons` 1, pressure 0), so "erase while held" can't be told from the page. A host app can turn
-touches made with the button held into `TOOL_TYPE_ERASER` events, which reach the pad as the eraser end. A host that
-can't (an Obsidian plugin) passes `buttonToggles: true`: a press of the button over the paper switches the eraser on,
-the next press switches it off.
+### The side button
+
+Held, the side button erases. Two quick presses (at most 350 ms from one press to the next, with no writing between)
+are a double click, which does what this device chose in full screen's **⋯** menu (shown once a stylus has been
+seen): **Cycle colors**, **Cycle tools** or **Off**. The chosen cycle folds out under its choice as a checklist of the
+colors or tools in it, in toolbar order, at least two. In place only the pen and the eraser are in a tool cycle. The
+new color or tool shows for a moment above the pen. Whatever the first press erased comes back, and the second press
+erases nothing. The choices are kept per device under `buttonKey` (`'ink.button'` by default) as
+`{ double, colors, tools }`, one record for every pad that uses the key.
+
+How a page sees the button depends on the host:
+
+- A desktop browser reports the barrel button (`buttons & 2`) and the eraser end (`buttons & 32`).
+- Android WebView drops the button from touches. With the button held, the pen reads the same touching or hovering:
+  moves at `buttons` 1 with pressure 0 and no `pointerdown`. A host app can turn touches made with the button held
+  into `TOOL_TYPE_ERASER` events, which reach the pad as the eraser end (Learn for Android does).
+- A host that can't do that (an Obsidian plugin) passes `hoverButton: true`. While the button is held the eraser is on
+  and erases along the pen's moves, touching or hovering, since the two can't be told apart. When the button lets go,
+  or the pen leaves the paper, the tool from before comes back.
+
+`readPen(e, touching)` turns a pointer event into what it says about the button (`held`, `contact`).
+`buttonWatch({ gap, flicker })` turns those into `press`, `double` and `release` (a gap shorter than `flicker` between
+two reports of the button held counts as the same press). Both are pure, so a host can test its own event sequences.
 
 ## File format, version 1
 
@@ -129,8 +153,10 @@ JSON requests:
 
 Other devices see a stroke while it is being drawn: the link posts it as it grows (an `add` with the stroke's final
 id, at most one request in flight, only the newest waiting draft sent, nothing while offline). The finished stroke
-then goes out as a normal `add`, which replaces the draft everywhere; an abandoned stroke whose draft went out is
-deleted. A receiver needs nothing more than applying `add`, and what it is drawing itself meanwhile is unaffected.
+then goes out as a normal `add`, which replaces the draft everywhere. A stroke whose draft went out but whose `add`
+never does is deleted. That covers an abandoned stroke (the palm), and one erased before its `add` was sent (lifted
+and erased at once, or cut short when the side button came down mid-stroke). Otherwise its last draft would stay on
+the other devices. A receiver needs nothing more than applying `add`, and what it is drawing itself meanwhile is unaffected.
 
 Operations address strokes and pages by id, so two devices drawing at once don't lose each other's strokes:
 
@@ -161,8 +187,10 @@ ancestor don't reach the pad.
 ## Tests
 
 `npm test` (Node 20+): the model, the file format, operations, the pad's sizes and screen-to-page mapping, shape
-recognition (circles, ellipses, lines, polygons, strokes that must stay as drawn, the hold on a fake clock), and live
-sync between two devices against an in-memory server, drafts and offline included.
+recognition (circles, ellipses, lines, polygons, strokes that must stay as drawn, the hold on a fake clock), the side
+button's presses and double clicks from synthetic pointer sequences (a desktop browser, Learn's app, Android WebView),
+and live sync between two devices against an in-memory server. The sync tests cover drafts, strokes erased before
+they were sent, and offline.
 
 `demo/index.html` is a pad on a page to try things by hand: serve the repo's root with any static server and open
 `/demo/`.

@@ -12,11 +12,20 @@
 <body>
 <script type="module">
   // Serve the repo's root over any static server and open /demo/. The pad saves nothing; the console has `pad`.
+  // ?hover: the side button as an Obsidian plugin gets it (hoverButton); ?material: a problem printed on the page.
   import { createPad } from '../src/pad.js';
   import { injectStyles } from '../src/styles.js';
 
+  const q = new URLSearchParams(location.search);
   injectStyles();
-  const pad = createPad({ label: 'Demo paper', header: '<b>Demo.</b> Draw a circle, a box or a line and hold the pen still at the end.', prefsKey: 'ink.demo' });
+  const pad = createPad({
+    label: 'Demo paper',
+    header: '<b>Demo.</b> Draw a circle, a box or a line and hold the pen still at the end.',
+    prefsKey: 'ink.demo',
+    hoverButton: q.has('hover'),
+    material: q.has('material') ? '<p><b>3.</b> Which is the derivative of <i>x</i>²?</p><p>(a) <i>x</i> &nbsp; (b) 2<i>x</i> &nbsp; (c) <i>x</i>³/3</p>' : null,
+    materialSize: 0.6,
+  });
   document.body.append(pad.node);
   window.pad = pad;
 </script>

@@ -23,7 +23,8 @@ export interface Pad {
   onDraft(fn: (d: Draft) => void): () => void;
   setPages(pages: Page[]): void;
   applyRemote(ops: Op[]): void;
-  images(opts?: { max?: number }): Promise<{ blobs: Blob[]; dropped: number }>;
+  /** material: true draws the material under the ink on the first page too (ink alone where the browser can't) */
+  images(opts?: { max?: number; material?: boolean }): Promise<{ blobs: Blob[]; dropped: number }>;
   svg(): string;
   setFull(on: boolean): void;
   clear(): void;
@@ -38,6 +39,8 @@ export interface PadOptions {
   header?: string | Node | null;
   /** localStorage key for this device's choices */
   prefsKey?: string;
+  /** localStorage key for this device's side button choices (ButtonPrefs), shared by the pads naming it (default 'ink.button') */
+  buttonKey?: string;
   onFull?: ((on: boolean) => void) | null;
   /** full screen adds a history entry so Back leaves it (default true) */
   history?: boolean;
@@ -45,8 +48,12 @@ export interface PadOptions {
   sheet?: Sheet | null;
   /** an element full screen fills instead of the window (style `.ink.is-full` there with position: absolute) */
   fullHost?: HTMLElement | null;
-  /** a press of the stylus side button over the paper switches the eraser on and off (Android WebView hosts) */
-  buttonToggles?: boolean;
+  /**
+   * The stylus side button held erases along the pen's moves, touching or hovering, and the eraser shows on until it
+   * lets go: for Android WebView hosts without an app of their own, which report a held button only as moves at
+   * buttons 1 with no pressure (touching and hovering alike).
+   */
+  hoverButton?: boolean;
   /**
    * Full screen's chrome. 'full' (default): a row with the header and Done above the toolbar. 'compact': one row,
    * the header as a slim line at the toolbar's start (a tap opens the whole of it) and Done at its end.
@@ -92,6 +99,39 @@ export interface PadPrefs {
   hlSize?: number;
   sheet?: Sheet;
 }
+
+/** This device's side button choices, stored as JSON under `buttonKey`. */
+export interface ButtonPrefs {
+  /** what a double click does */
+  double: 'colors' | 'tools' | 'off';
+  /** the colors cycled (palette indices, in toolbar order, at least two) */
+  colors: number[];
+  /** the tools cycled (in toolbar order, at least two; in place only pen and eraser) */
+  tools: Tool[];
+}
+export type Tool = 'pen' | 'hl' | 'eraser' | 'lasso';
+export const TOOLS: Tool[];
+export const TOOL_NAMES: Record<Tool, string>;
+/** two presses starting at most this many ms apart are a double click */
+export const DOUBLE_MS: number;
+/** a release shorter than this (ms) between reports of the button held is the report flickering */
+export const FLICKER_MS: number;
+/** The side button's choices from what was stored (missing or malformed parts: the defaults). */
+export function buttonPrefs(raw: unknown): ButtonPrefs;
+/** The item after `current` in a cycle (the first when `current` isn't in it). */
+export function nextInCycle<T>(list: T[], current: T): T;
+/**
+ * A pen pointer event as the side button sees it (null: not a pen, or a contact the pad didn't see start). held: the
+ * eraser end in contact, the barrel button, or Android WebView's move at buttons 1 with no pressure; contact: the tip
+ * touches without the button. `touching`: a contact of this pen is in progress.
+ */
+export function readPen(e: { type: string; pointerType: string; buttons: number; pressure: number }, touching?: boolean): { held: boolean; contact: boolean } | null;
+/** Presses of the side button from readPen's samples (t: ms). */
+export function buttonWatch(opts?: { gap?: number; flicker?: number }): {
+  feed(s: { t: number; held: boolean; contact: boolean }): 'press' | 'double' | 'release' | null;
+  readonly down: boolean;
+  reset(): void;
+};
 
 /** The size sliders' bounds, in units. */
 export const SIZE_RANGE: {

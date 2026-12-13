@@ -94,6 +94,6 @@ export interface Tile {
 }
 export function imagePlan(
   pages: Page[],
-  opts?: { maxEdge?: number; maxImages?: number; scale?: number; minScale?: number; margin?: number },
+  opts?: { maxEdge?: number; maxImages?: number; scale?: number; minScale?: number; margin?: number; extra?: { page: number; box: Box }[] },
 ): { scale: number; tiles: Tile[]; dropped: number };
 export function toSVG(pages: Page[], opts?: { colors?: (c: Color) => string; margin?: number }): string;

@@ -46,6 +46,18 @@ test('blank pages send nothing, and pages keep their order', () => {
   assert.deepEqual(imagePlan([{ h: 720, strokes: [] }]).tiles, []);
 });
 
+test('extra boxes (a material) count as ink: the crop takes them in, a page with only them is sent', () => {
+  const page = { h: 1200, strokes: [line(700)] };
+  const [t] = imagePlan([page], { margin: 20, extra: [{ page: 0, box: [0, 0, 600, 300] }] }).tiles;
+  assert.equal(t.x, 0);
+  assert.equal(t.y, 0);
+  assert.ok(t.y + t.h >= inkBounds(page)[3] + 20 - 1e-9);
+  // a blank first page under a material, and the box isn't a stroke of another page
+  const plan = imagePlan([{ h: 720, strokes: [] }, { h: 720, strokes: [line(100)] }], { extra: [{ page: 0, box: [0, 0, 500, 200] }] });
+  assert.deepEqual(plan.tiles.map((x) => x.page), [0, 1]);
+  assert.ok(plan.tiles[0].w <= 528 + 1e-9 && plan.tiles[0].h <= 228 + 1e-9);
+});
+
 test('a tall page is cut between lines of writing, never through one', () => {
   // lines of writing every 60 units down a 3000-unit page
   const strokes = [];

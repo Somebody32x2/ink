@@ -340,23 +340,26 @@ export function cutBands(boxes, y0, y1, maxH) {
 }
 
 /**
- * imagePlan(pages, { maxEdge, maxImages, scale, minScale, margin }) → { scale, tiles: [{ page, x, y, w, h }], dropped }
+ * imagePlan(pages, { maxEdge, maxImages, scale, minScale, margin, extra }) → { scale, tiles: [{ page, x, y, w, h }], dropped }
  * Crops each page with ink to its ink (plus a margin) and cuts tall ones into tiles of at most maxEdge px a side,
  * preferably between lines of writing; lowers the scale (not below minScale) until the tiles fit in maxImages, then
- * drops the last ones (`dropped`: how many). Defaults suit a vision model (1568 px, 6 images).
+ * drops the last ones (`dropped`: how many). Defaults suit a vision model (1568 px, 6 images). `extra`:
+ * [{ page: index, box: [x0, y0, x1, y1] }], more to show as if it were ink (a pad's material), never cut through.
  */
-export function imagePlan(pages, { maxEdge = 1568, maxImages = 6, scale = 1.4, minScale = 0.75, margin = 28 } = {}) {
+export function imagePlan(pages, { maxEdge = 1568, maxImages = 6, scale = 1.4, minScale = 0.75, margin = 28, extra = [] } = {}) {
   const inked = [];
   pages.forEach((page, index) => {
-    const b = inkBounds(page);
-    if (!b) return;
+    const more = extra.filter((x) => x.page === index).map((x) => x.box);
+    const all = [inkBounds(page), ...more].filter(Boolean);
+    if (!all.length) return;
+    const b = all.reduce((u, x) => [Math.min(u[0], x[0]), Math.min(u[1], x[1]), Math.max(u[2], x[2]), Math.max(u[3], x[3])]);
     inked.push({
       index,
       x0: Math.max(0, b[0] - margin),
       x1: Math.min(WIDTH, b[2] + margin),
       y0: Math.max(0, b[1] - margin),
       y1: Math.min(page.h ?? Infinity, b[3] + margin),
-      boxes: page.strokes.map(strokeBox),
+      boxes: [...page.strokes.map(strokeBox), ...more],
     });
   });
   if (!inked.length || maxImages < 1) return { scale, tiles: [], dropped: 0 };
