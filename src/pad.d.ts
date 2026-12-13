@@ -12,6 +12,8 @@ export interface Pad {
   /** the paper shown */
   readonly sheet: Sheet;
   /** reads the ink colors again (a host's own theme switch; the system's light/dark is followed already) */
+  /** the material's height in page units (0 without one, or before it is laid out) */
+  readonly materialH: number;
   restyle(): void;
   onChange(fn: (e: { remote: boolean }) => void): () => void;
   /**
@@ -50,6 +52,14 @@ export interface PadOptions {
    * the header as a slim line at the toolbar's start (a tap opens the whole of it) and Done at its end.
    */
   chrome?: 'full' | 'compact';
+  /**
+   * Printed at the top of the first page, under the ink: laid out `materialWidth` CSS px wide (default 640) and
+   * scaled with the page. Not part of the document: never erased, not in images() or svg(). The first page grows to
+   * leave `materialRoom` units (default 480) under it.
+   */
+  material?: string | Node | null;
+  materialWidth?: number;
+  materialRoom?: number;
 }
 
 export type Sheet = 'grid' | 'lines' | 'dots' | 'plain';
@@ -86,4 +96,8 @@ export function penSeen(prefsKey?: string): boolean;
 /** The pen's (hl: the highlighter's) size in a prefs record. */
 export function widthOf(prefs: PadPrefs | null | undefined, hl: boolean): number;
 /** A screen point (client px) in page units, from where the page's canvas shows (`rect`) and its height in units. */
+/** A material `px` CSS px tall at `materialWidth` px wide, in page units. */
+export function materialUnits(px: number, materialWidth?: number): number;
+/** The first page's least height under a material `units` tall. */
+export function roomFor(units: number, room?: number): number;
 export function toUnits(x: number, y: number, rect: { left: number; top: number; width: number; height: number }, h: number): [number, number];

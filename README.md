@@ -54,6 +54,12 @@ pad.onChange(() => save(stringify(pad.pages)));
   - a stroke that ends with the pen held still snaps to a straight line;
   - a page grows as the writing nears its bottom;
   - undo and redo cover everything done on this device.
+- **Material:** `material` (an HTML string or a Node) is printed at the top of the first page, under the ink: the
+  problem, its figure, its options, to write next to. It is laid out `materialWidth` CSS px wide (640 by default) and
+  scaled with the page like the ink, so writing beside it lines up on a laptop and a tablet and at every zoom. It is
+  not part of the document: the pen and the eraser never touch it, and `images()` and `svg()` leave it out. The first
+  page grows to leave `materialRoom` units (480) under it; that height is a change like any other, so it syncs.
+  Its text uses `--ink-emph` on `--ink-surface`, so it follows the theme.
 - **Export:** `pad.images({ max })` gives PNGs on white, cropped to the ink, with tall pages cut between lines of
   writing (sized for vision models). `pad.svg()` gives SVG.
 - **Drafts:** `pad.onDraft(fn)` hears of the stroke being drawn, about every 120 ms: `{ page, stroke }` with the id

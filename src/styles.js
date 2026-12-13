@@ -98,6 +98,14 @@ export const css = `
 .ink[data-tool='eraser'] .ink-page { cursor: cell; }
 .ink[data-tool='lasso'] .ink-page { cursor: default; }
 .ink-ink, .ink-live { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+/* the material printed on the first page (pad.js \`material\`): under the ink, scaled with the page, never hit */
+.ink-material {
+  position: absolute; left: 0; top: 0; box-sizing: border-box; padding: 28px 32px 22px; transform-origin: 0 0;
+  background: var(--ink-surface); border-bottom: 1px dashed var(--ink-line-strong); color: var(--ink-emph);
+  font: 15px/1.5 var(--ink-font); overflow-wrap: anywhere; pointer-events: none; user-select: none; -webkit-user-select: none;
+}
+.ink-material > :first-child { margin-top: 0; }
+.ink-material > :last-child { margin-bottom: 0; }
 .ink-tag { position: absolute; right: 10px; bottom: 6px; font: 11px var(--ink-mono); color: var(--ink-faint); pointer-events: none; }
 .ink-btn.ink-remove { position: absolute; top: 6px; right: 6px; min-width: 36px; min-height: 36px; background: var(--ink-surface); }
 .ink-add { justify-self: start; }

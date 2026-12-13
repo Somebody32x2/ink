@@ -16,6 +16,11 @@
  *         with position: absolute)
  *       buttonToggles: a press of the stylus side button over the paper switches the eraser on and off (for Android
  *         WebView hosts, which can't tell a held button's touch from a hover; see below)
+ *       material: an HTML string or a Node printed at the top of the first page (the problem, its figure, its options):
+ *         laid out at `materialWidth` CSS px (default 640) and scaled with the page like the ink, so writing next to
+ *         it lines up on every device and at every zoom. It sits under the ink and is not part of the document: the
+ *         pen and the eraser never touch it, and it is not in pad.images() or pad.svg(). The first page grows to
+ *         leave room under it (materialRoom units, default 480; a change, so a synced document keeps the height)
  *       chrome: 'full' (default) | 'compact': full screen's chrome. 'full' puts a row with the header and Done above
  *         the toolbar row; 'compact' keeps one row for the most paper: the header as one slim line at the start of
  *         the toolbar (cut short; a tap or Enter on it opens the whole header in a panel below, a tap outside or
@@ -25,6 +30,7 @@
  *   pad.hasInk            any stroke on any page
  *   pad.version           bumped on every change
  *   pad.sheet             the paper shown ('grid', 'lines', 'dots', 'plain')
+ *   pad.materialH         the material's height in page units (0 without one, or before it is laid out)
  *   pad.restyle()         reads the --ink-c* colors again (a host's own theme switch; the system's is followed)
  *   pad.onChange(fn) → unsubscribe     fn({ remote }) after every change (remote: it came from applyRemote)
  *   pad.onDraft(fn) → unsubscribe      while a stroke is drawn, fn({ page, stroke }) every DRAFT_MS (page: its id;
@@ -60,7 +66,8 @@
  * eraser end; a host that can't (an Obsidian plugin) passes buttonToggles, so a press switches the eraser on and off.
  *
  * Pure helpers (no DOM): widthOf(prefs, hl) the pen's or highlighter's size in a prefs record; toUnits(x, y, rect, h)
- * a screen point in page units; SIZE_RANGE the size sliders' bounds.
+ * a screen point in page units; SIZE_RANGE the size sliders' bounds; materialUnits(px, materialWidth) a material's
+ * height in page units; roomFor(units, room) the first page's least height under such a material.
  */
 import {
   WIDTH, GROW_H, parse, MAX_H, SIZES, HL_SIZES, HL_ALPHA, PALETTE, uid, blankPage, addPoint, strokeBox, hitStroke,
@@ -150,6 +157,11 @@ export function widthOf(prefs, hl) {
   return sizes[hl ? prefs?.hlSize : prefs?.size] ?? sizes[1];
 }
 
+/** A material laid out `px` CSS px tall at `materialWidth` px wide, in page units (the page is WIDTH units wide). */
+export const materialUnits = (px, materialWidth = 640) => Math.ceil((Math.max(0, px) * WIDTH) / materialWidth);
+/** The least height of the first page under a material `units` tall: room to write under it, on the 40-unit ruling. */
+export const roomFor = (units, room = 480) => Math.min(MAX_H, Math.ceil((units + room) / 40) * 40);
+
 /**
  * A point on screen (client px) in page units. `rect` is where the page's canvas shows now (getBoundingClientRect:
  * it already holds the zoom, the scroll, a pinch's transform and the border), `h` the page's height in units: the
@@ -175,7 +187,7 @@ export function penSeen(prefsKey = 'ink.prefs') {
   }
 }
 
-export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null, buttonToggles = false, chrome = 'full' } = {}) {
+export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null, buttonToggles = false, chrome = 'full', material = null, materialWidth = 640, materialRoom = 480 } = {}) {
   const compact = chrome === 'compact';
   const readPrefs = () => {
     try {
@@ -371,6 +383,13 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   const scroller = el('div', { class: 'ink-scroll' }, sheets, addBtn);
   const node = el('section', { class: ['ink', compact && 'ink-compact'], 'aria-label': label, tabindex: '-1' }, head, bar, scroller);
   const marker = document.createComment('paper');
+  // printed under the ink on the first page (never part of the document)
+  const matNode = material ? el('div', { class: 'ink-material', 'aria-hidden': 'true', style: { width: `${materialWidth}px` } }) : null;
+  if (matNode) {
+    if (typeof material === 'string') matNode.innerHTML = material;
+    else matNode.append(material);
+  }
+  let matH = 0; // units
 
   // ---- state painting ----
   function paintTools() {
@@ -507,6 +526,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
         views.set(pg, v);
         dirty.add(pg);
       }
+      if (matNode && i === 0 && matNode.parentNode !== v.node) v.node.prepend(matNode);
       v.tag.textContent = pages.length > 1 ? `${i + 1} / ${pages.length}` : '';
       v.remove.hidden = pages.length < 2;
       sheets.append(v.node); // in order
@@ -556,6 +576,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     const changed = Math.abs(next - scale) > 1e-4;
     scale = next;
     node.style.setProperty('--ink-unit', `${scale}px`);
+    if (matNode) matNode.style.transform = `scale(${(WIDTH * scale) / materialWidth})`;
     for (const pg of pages) {
       if (changed) dirty.add(pg);
       sizePage(pg);
@@ -1071,6 +1092,19 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     schedule();
   }
 
+  /** The first page keeps room under the material: grown (a change) when it is shorter. */
+  function roomForMaterial() {
+    if (!matNode || destroyed || active) return;
+    matH = materialUnits(matNode.offsetHeight, materialWidth);
+    const need = roomFor(matH, materialRoom);
+    const first = pages[0];
+    if (!matH || !first || first.h >= need) return;
+    first.h = need;
+    sizePage(first);
+    flushDirty();
+    changed();
+  }
+
   function growFor(page, bottom) {
     if (bottom > page.h - GROW_AT && page.h < MAX_H) {
       page.h = Math.min(MAX_H, Math.max(page.h + GROW_H, Math.ceil((bottom + GROW_AT) / 40) * 40));
@@ -1410,8 +1444,12 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   document.addEventListener('contextmenu', onContextMenu, true);
   node.addEventListener('keydown', onKey);
   scheme.addEventListener('change', onScheme);
-  const watcher = new ResizeObserver(() => layout());
+  const watcher = new ResizeObserver((entries) => {
+    layout();
+    if (entries.some((e) => e.target === matNode)) roomForMaterial();
+  });
   watcher.observe(scroller);
+  if (matNode) watcher.observe(matNode);
 
   renderPages();
 
@@ -1421,6 +1459,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     if (sel && (!pages.includes(sel.page) || sel.strokes.some((s) => !sel.page.strokes.includes(s)))) clearSelection();
     pages.forEach((pg) => dirty.add(pg));
     renderPages();
+    if (matNode) queueMicrotask(roomForMaterial);
   }
 
   return {
@@ -1482,6 +1521,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       redos.length = 0;
       renderPages();
       changed();
+      roomForMaterial();
     },
     onChange(fn) {
       listeners.add(fn);
@@ -1495,6 +1535,9 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     restyle: onScheme,
     get sheet() {
       return sheetOf();
+    },
+    get materialH() {
+      return matH;
     },
     destroy() {
       if (destroyed) return;
