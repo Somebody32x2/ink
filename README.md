@@ -57,14 +57,20 @@ pad.onChange(() => save(stringify(pad.pages)));
   - a stroke that ends with the pen held still (about half a second) becomes the shape it was drawn as (below);
   - a page grows as the writing nears its bottom;
   - undo and redo cover everything done on this device.
-- **Shapes:** hold the pen still at the end of a stroke and it snaps to a straight line, a circle, an ellipse, a
-  rectangle, a triangle or another four-sided figure, with a tick of the vibrator and a short glow (not fading with
-  reduced motion). Until the pen lifts the shape follows it: a line's end stays under the pen, a closed shape turns
-  and grows or shrinks about its center (a rectangle or ellipse keeps square to the page within a few degrees). A
-  stroke that is none of these (a scribble, a spiral, an arc, a heart) stays as drawn. Loops lean to circles: one
+- **Shapes:** hold the pen still at the end of a stroke and it snaps to a straight line, an arrow, a circle, an
+  ellipse, a four-sided figure or a triangle, with a tick of the vibrator and a short glow (not fading with reduced
+  motion). Until the pen lifts the shape follows it: a line's or arrow's end stays under the pen, a closed shape
+  turns and grows or shrinks about its center (keeping square to the page within a few degrees). A stroke that is
+  none of these (a scribble, a spiral, an arc, a heart) stays as drawn. Corners become the cleanest figure that
+  fits them: a square, rectangle, rhombus, isosceles trapezoid, parallelogram or trapezoid; an equilateral, right
+  isosceles, isosceles or right triangle; only a figure none of these fits keeps its corners as drawn. A figure
+  within 7° of the page's axes is put square to them. Arrows: a shaft (straight, or curved and kept as drawn) with
+  barbs flicked back at one end or both gets a clean, even head; a "V" held with its tip at the end of a line
+  becomes that line's head; a big, even "V" alone becomes an even chevron. Loops lean to circles: one
   stays an ellipse only when it is big and clearly skewed (over 120 units long, its axes' ratio under 0.65). Letters
   stay letters: a loop must be at least 30 units across and 1.8 times the height of the writing on the page, and a
-  narrow loop under 64 units (a 0, an O) never snaps. Without the hold nothing changes. A shape is an ordinary stroke
+  narrow loop under 64 units (a 0, an O) never snaps; arrows and chevrons follow the same size rule, so a → or a > in
+  writing stays ink. Without the hold nothing changes. A shape is an ordinary stroke
   (its outline as points), so files, sync, the eraser, the lasso and export treat it like any other; one undo brings
   back the stroke as drawn, the next removes it. `shapes: false` keeps only the straight line, made from any stroke
   held still.

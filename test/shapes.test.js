@@ -141,7 +141,7 @@ test('rectangles, squared to the page when nearly so, and turned ones', () => {
   for (const opts of [{}, { start: 0.4 }, { bow: 3, seed: 2 }, { overshoot: 0.08 }]) {
     const s = recognize(polygon([[200, 200], [500, 205], [498, 400], [203, 396]], opts));
     assert.equal(s?.kind, 'rect', JSON.stringify(opts));
-    assert.equal(s.ang % (Math.PI / 2), 0);
+    assert.equal(Math.abs(s.ang % (Math.PI / 2)), 0);
     const c = corners(s);
     assert.equal(c.length, 4);
     const xs = c.map((q) => q[0]).sort((a, b) => a - b);
@@ -160,20 +160,243 @@ test('rectangles, squared to the page when nearly so, and turned ones', () => {
   near(((s.ang % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2), t, 0.04);
 });
 
-test('triangles and other four-sided figures keep their corners, with straight sides', () => {
-  const tri = [[300, 500], [500, 200], [700, 520]];
-  for (const opts of [{}, { start: 0.5, bow: 2 }, { overshoot: 0.06, seed: 3 }]) {
-    const s = recognize(polygon(tri, opts));
-    assert.equal(s?.kind, 'triangle', JSON.stringify(opts));
-    const c = corners(s);
-    assert.equal(c.length, 3);
-    for (const q of tri) assert.ok(c.some((k) => Math.hypot(k[0] - q[0], k[1] - q[1]) < 14), `corner ${q} in ${JSON.stringify(c)}`);
+/** A figure's sides and its angles (degrees) at each corner. */
+function measure(s) {
+  const c = corners(s);
+  const n = c.length;
+  const sides = c.map((q, i) => Math.hypot(c[(i + 1) % n][0] - q[0], c[(i + 1) % n][1] - q[1]));
+  const angles = c.map((q, i) => {
+    const a = c[(i + n - 1) % n];
+    const b = c[(i + 1) % n];
+    const u = [a[0] - q[0], a[1] - q[1]];
+    const v = [b[0] - q[0], b[1] - q[1]];
+    return (Math.acos((u[0] * v[0] + u[1] * v[1]) / Math.hypot(...u) / Math.hypot(...v)) * 180) / Math.PI;
+  });
+  return { c, sides, angles };
+}
+/** Direction of the side from corner i to the next (degrees, 0–180). */
+const sideDir = (c, i) => {
+  const b = c[(i + 1) % c.length];
+  return ((((Math.atan2(b[1] - c[i][1], b[0] - c[i][0]) * 180) / Math.PI) % 180) + 180) % 180;
+};
+const parallel = (c, i, j) => {
+  const d = Math.abs(sideDir(c, i) - sideDir(c, j));
+  return Math.min(d, 180 - d) < 1e-6;
+};
+const turned = (pts, t, [ox, oy] = [500, 400]) => pts.map(([x, y]) => [ox + (x - ox) * Math.cos(t) - (y - oy) * Math.sin(t), oy + (x - ox) * Math.sin(t) + (y - oy) * Math.cos(t)]);
+
+test('a slightly crooked square comes out a square, square to the page; a turned one stays turned', () => {
+  for (const opts of [{}, { start: 0.3, bow: 2 }, { overshoot: 0.06, seed: 4 }]) {
+    const s = recognize(polygon([[300, 300], [503, 306], [497, 504], [304, 497]], opts));
+    assert.equal(s?.kind, 'square', JSON.stringify(opts));
+    const { c, sides, angles } = measure(s);
+    for (const l of sides) near(l, sides[0], 1e-2);
+    for (const a of angles) near(a, 90, 1e-3);
+    near(sideDir(c, 0) % 90, 0, 1e-3, 'square to the page');
+    near(sides[0], 199, 6);
   }
-  const kite = [[500, 150], [650, 330], [500, 600], [350, 330]];
-  const s = recognize(polygon(kite, { bow: 1 }));
+  const s = recognize(polygon(turned([[400, 300], [600, 302], [598, 500], [401, 497]], 0.5), { bow: 1 }));
+  assert.equal(s?.kind, 'square');
+  near(sideDir(measure(s).c, 0), 0.5 * (180 / Math.PI), 2, 'still turned');
+  // a diamond: a square standing on a corner, its diagonals put square to the page
+  const d = recognize(polygon([[500, 250], [652, 398], [503, 552], [348, 404]], { bow: 1 }));
+  assert.equal(d?.kind, 'square');
+  const dc = measure(d).c;
+  near(dc[0][0], dc[2][0], 1e-3, 'vertical diagonal');
+});
+
+test('rectangles, rhombuses, trapezoids and parallelograms, each with its own clean geometry', () => {
+  const rect = recognize(polygon([[200, 300], [520, 306], [516, 497], [203, 492]], { bow: 2 }));
+  assert.equal(rect?.kind, 'rect');
+  for (const a of measure(rect).angles) near(a, 90, 1e-3);
+
+  const rh = recognize(polygon([[340, 402], [500, 312], [662, 398], [498, 492]], { bow: 1, seed: 2 }));
+  assert.equal(rh?.kind, 'rhombus');
+  const r = measure(rh);
+  for (const l of r.sides) near(l, r.sides[0], 1e-2);
+  near(r.c[0][1], r.c[2][1], 1e-3, 'its long diagonal level');
+  assert.ok(Math.abs(r.angles[0] - 90) > 20, 'not a square');
+
+  const iso = recognize(polygon([[250, 450], [650, 455], [542, 252], [361, 248]], { bow: 1 }));
+  assert.equal(iso?.kind, 'iso-trapezoid');
+  const t = measure(iso);
+  assert.ok(parallel(t.c, 0, 2));
+  near(t.sides[1], t.sides[3], 1e-2, 'equal legs');
+
+  const trap = recognize(polygon([[250, 452], [650, 448], [625, 250], [400, 253]], { bow: 1 }));
+  assert.equal(trap?.kind, 'trapezoid');
+  const tt = measure(trap);
+  assert.ok(parallel(tt.c, 0, 2));
+  assert.ok(!parallel(tt.c, 1, 3));
+
+  const par = recognize(polygon([[250, 450], [550, 453], [652, 250], [351, 247]], { bow: 1 }));
+  assert.equal(par?.kind, 'parallelogram');
+  const p = measure(par);
+  assert.ok(parallel(p.c, 0, 2) && parallel(p.c, 1, 3));
+  near(p.angles[0], 63.4, 3);
+});
+
+test('a rounded rectangle is a rectangle; a clearly irregular four-sided figure keeps its corners', () => {
+  const rounded = [];
+  const rad = 18;
+  const arcs = [[480 - rad, 300 + rad, -Math.PI / 2], [480 - rad, 460 - rad, 0], [200 + rad, 460 - rad, Math.PI / 2], [200 + rad, 300 + rad, Math.PI]];
+  for (let i = 0; i < 4; i++) {
+    const [cx, cy, a0] = arcs[i];
+    for (let k = 0; k <= 8; k++) rounded.push([cx + rad * Math.cos(a0 + (k / 8) * (Math.PI / 2)), cy + rad * Math.sin(a0 + (k / 8) * (Math.PI / 2))]);
+    const [nx, ny, na] = arcs[(i + 1) % 4];
+    const [sx, sy] = rounded.at(-1);
+    const [ex, ey] = [nx + rad * Math.cos(na), ny + rad * Math.sin(na)];
+    for (let k = 1; k < 30; k++) rounded.push([sx + ((ex - sx) * k) / 30, sy + ((ey - sy) * k) / 30]);
+  }
+  rounded.push(rounded[0]);
+  assert.equal(recognize(stroke(rounded))?.kind, 'rect');
+
+  const odd = [[200, 200], [540, 260], [420, 440], [180, 320]];
+  const s = recognize(polygon(odd, { bow: 1 }));
   assert.equal(s?.kind, 'quad');
+  for (const q of odd) assert.ok(measure(s).c.some((k) => Math.hypot(k[0] - q[0], k[1] - q[1]) < 12), `corner ${q}`);
   // corners drawn sharp: each one is doubled in the outline
   assert.equal(s.xy.length, 2 + 3 * 4 + 2);
+});
+
+test('triangles: equilateral, right isosceles, isosceles, right, and any other as drawn', () => {
+  const eq = [-90, 30, 150].map((a, i) => [500 + 150 * Math.cos((a * Math.PI) / 180) + [4, -5, 3][i], 400 + 150 * Math.sin((a * Math.PI) / 180) + [-3, 4, 5][i]]);
+  for (const opts of [{}, { start: 0.5, bow: 2 }, { overshoot: 0.06, seed: 3 }]) {
+    const s = recognize(polygon(eq, opts));
+    assert.equal(s?.kind, 'equilateral', JSON.stringify(opts));
+    const { sides, angles } = measure(s);
+    for (const l of sides) near(l, sides[0], 1e-2);
+    for (const a of angles) near(a, 60, 1e-3);
+  }
+  const ri = recognize(polygon([[300, 500], [503, 496], [302, 302]], { bow: 1 }));
+  assert.equal(ri?.kind, 'right-isosceles');
+  assert.deepEqual(measure(ri).angles.map(Math.round).sort(), [45, 45, 90]);
+
+  const iso = recognize(polygon([[380, 500], [500, 200], [622, 506]], { bow: 1 }));
+  assert.equal(iso?.kind, 'isosceles');
+  const i = measure(iso);
+  near(i.sides[0], i.sides[1], 1e-2, 'equal legs');
+
+  const right = recognize(polygon([[300, 500], [600, 506], [303, 300]], { bow: 1 }));
+  assert.equal(right?.kind, 'right-triangle');
+  const r = measure(right);
+  assert.ok(r.angles.some((a) => Math.abs(a - 90) < 1e-3));
+  near(sideDir(r.c, 0) % 90, 0, 1e-3, 'its legs square to the page');
+
+  const scalene = [[200, 500], [700, 500], [537, 305]];
+  const s = recognize(polygon(scalene, { bow: 1 }));
+  assert.equal(s?.kind, 'triangle');
+  for (const q of scalene) assert.ok(measure(s).c.some((k) => Math.hypot(k[0] - q[0], k[1] - q[1]) < 12), `corner ${q}`);
+});
+
+/** A straight run of points from a to b, a point every 4 units, with a little jitter. */
+function run(a, b, r = rng(5)) {
+  const n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4));
+  const out = [];
+  for (let k = 1; k <= n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n + (r() - 0.5), a[1] + ((b[1] - a[1]) * k) / n + (r() - 0.5)]);
+  return out;
+}
+/** A path through the corners, as drawn. */
+const path = (...cs) => stroke([cs[0], ...cs.slice(1).flatMap((c, i) => run(cs[i], c))]);
+/** An arrow's barbs: their tips' distances from the head's tip, and their angles from straight back along `dir`. */
+function barbs(tip, b1, b2, dir) {
+  const ang = (b) => {
+    const v = [b[0] - tip[0], b[1] - tip[1]];
+    return (Math.acos(-(v[0] * dir[0] + v[1] * dir[1]) / Math.hypot(...v)) * 180) / Math.PI;
+  };
+  return { l1: Math.hypot(b1[0] - tip[0], b1[1] - tip[1]), l2: Math.hypot(b2[0] - tip[0], b2[1] - tip[1]), a1: ang(b1), a2: ang(b2) };
+}
+const pairs = (xy) => xy.reduce((o, v, i) => (i % 2 ? o : [...o, [v, xy[i + 1]]]), []);
+
+test('arrows in one stroke: a straight shaft with a clean, even head, at one end or both', () => {
+  // the shaft, then a barb, back to the tip, the other barb
+  const s = recognize(path([100, 500], [500, 480], [462, 460], [499, 481], [470, 512]));
+  assert.equal(s?.kind, 'arrow');
+  const q = pairs(s.xy);
+  assert.deepEqual(q[0].map(Math.round), [100, 500]);
+  const tip = q[1];
+  near(tip[0], 500, 2);
+  near(tip[1], 480, 2);
+  const dir = [(tip[0] - 100) / Math.hypot(tip[0] - 100, tip[1] - 500), (tip[1] - 500) / Math.hypot(tip[0] - 100, tip[1] - 500)];
+  const b = barbs(tip, q[3], q[7], dir);
+  near(b.l1, b.l2, 1e-6, 'even barbs');
+  near(b.a1, 28, 1e-6);
+  near(b.a2, 28, 1e-6);
+  // one flick back is enough: the head is made whole
+  const one = recognize(path([100, 300], [500, 300], [460, 278]));
+  assert.equal(one?.kind, 'arrow');
+  const oq = pairs(one.xy);
+  const ob = barbs(oq[1], oq[3], oq[7], [1, 0]);
+  near(ob.l1, ob.l2, 1e-6);
+  assert.ok(Math.sign(oq[3][1] - 300) !== Math.sign(oq[7][1] - 300), 'a barb either side');
+  // heads at both ends
+  const two = recognize(path([140, 620], [100, 600], [136, 578], [101, 599], [500, 600], [462, 580], [499, 601], [465, 622]));
+  assert.equal(two?.kind, 'arrow');
+  const tq = pairs(two.xy);
+  near(tq[1][0], 100, 3);
+  near(tq.at(-1)[0], 465, 8);
+  assert.equal(tq.length, 7 + 7);
+  // a curved shaft is kept, the head turned along its end
+  const arc = [];
+  for (let t = 0; t <= 1; t += 0.01) arc.push([200 + 300 * t, 500 - 160 * Math.sin(Math.PI * t * 0.8)]);
+  const end = arc.at(-1);
+  const prev = arc.at(-6);
+  const t = Math.atan2(end[1] - prev[1], end[0] - prev[0]);
+  const barb = (k) => [end[0] - 30 * Math.cos(t + k * 0.5), end[1] - 30 * Math.sin(t + k * 0.5)];
+  const curved = recognize(stroke([...arc, ...run(end, barb(1)), ...run(barb(1), end), ...run(end, barb(-1))]));
+  assert.equal(curved?.kind, 'arrow');
+  assert.ok(curved.xy.length > 40, 'the shaft as drawn');
+  const cq = pairs(curved.xy);
+  const cb = barbs(cq.at(-2), cq.at(-4), cq.at(-1), [Math.cos(t), Math.sin(t)]);
+  near(cb.a1, 28, 4, 'along the end');
+  near(cb.a2, 28, 4);
+  // a line without a head is a line; a check mark is no arrow
+  assert.equal(recognize(path([100, 200], [500, 210]))?.kind, 'line');
+  assert.equal(recognize(path([300, 300], [340, 350], [440, 200])), null, 'a check mark');
+});
+
+test('a "V" held at the end of a line becomes its head; a big one alone an even chevron', () => {
+  const lineStroke = { p: path([100, 300], [500, 300]) };
+  const lines = [lineStroke];
+  const s = recognize(path([468, 282], [503, 301], [470, 321]), { near: lines });
+  assert.equal(s?.kind, 'arrowhead');
+  const [b1, tip, , b2] = pairs(s.xy);
+  near(tip[0], 500, 1.5);
+  near(tip[1], 300, 1.5);
+  const b = barbs(tip, b1, b2, [1, 0]);
+  near(b.l1, b.l2, 1e-6);
+  near(b.a1, 28, 1, 'along the line');
+  near(b.a2, 28, 1);
+  near(b.a1 + b.a2, 56, 1e-6);
+  assert.deepEqual(follow(s, [470, 321], [600, 400]), s, 'it stays on its line');
+  // at the line's start, pointing back along it
+  const back = recognize(path([132, 280], [98, 299], [131, 322]), { near: lines });
+  assert.equal(back?.kind, 'arrowhead');
+  near(pairs(back.xy)[1][0], 100, 1.5);
+  // a V far from any line end, or opening the wrong way, is no head
+  assert.notEqual(recognize(path([268, 282], [303, 301], [270, 321]), { near: lines })?.kind, 'arrowhead');
+  assert.notEqual(recognize(path([535, 282], [500, 301], [533, 321]), { near: lines })?.kind, 'arrowhead');
+  // a big V alone: even arms about its own axis
+  const v = recognize(path([300, 200], [360, 330], [430, 205]));
+  assert.equal(v?.kind, 'chevron');
+  const [va, vt, , vb] = pairs(v.xy);
+  near(Math.hypot(va[0] - vt[0], va[1] - vt[1]), Math.hypot(vb[0] - vt[0], vb[1] - vt[1]), 1e-6);
+});
+
+test('arrows and chevrons in writing stay ink', () => {
+  const writing = [];
+  for (let i = 0; i < 30; i++) {
+    const h = 14 + ((i * 7) % 13);
+    writing.push({ p: stroke([[100 + i * 20, 200], [105 + i * 20, 200 - h], [110 + i * 20, 200]]) });
+  }
+  assert.equal(recognize(path([700, 190], [712, 196], [700, 203]), { near: writing }), null, 'a ">"');
+  assert.equal(recognize(path([700, 203], [706, 190], [712, 203]), { near: writing }), null, 'a "^"');
+  assert.equal(recognize(path([700, 196], [728, 196], [721, 190], [728, 196], [721, 202]), { near: writing }), null, 'a small →');
+  // "x -> y": a dash, then a ">" held at its end
+  const dash = { p: path([700, 196], [724, 196]) };
+  assert.equal(recognize(path([718, 190], [726, 196], [718, 202]), { near: [...writing, dash] }), null);
+  // clearly bigger than the writing: an arrow after all
+  assert.equal(recognize(path([700, 300], [820, 300], [800, 288], [820, 300], [800, 312]), { near: writing })?.kind, 'arrow');
 });
 
 test('scribbles, letters, spirals and unclosed loops stay as drawn', () => {

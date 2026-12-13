@@ -3,19 +3,30 @@
  * the pen (turned and scaled) until it lifts. No DOM. Coordinates are page units (model.js).
  *
  *   recognize(p, { shapes, near }) → shape | null
- *       p: a stroke's flat [x, y, pressure, …]. A straight line, a circle, an ellipse, a rectangle, a triangle or
- *       another four-sided figure; null when the stroke fits none of them well (it stays as drawn) or is too small:
+ *       p: a stroke's flat [x, y, pressure, …]. A straight line, an arrow, a circle, an ellipse, a four-sided figure
+ *       or a triangle; null when the stroke fits none of them well (it stays as drawn) or is too small:
  *       a line under MIN_LINE units, a closed shape under MIN_SHAPE or under LETTER_K times the writing's height
  *       (the median height of the last strokes in `near`, the page's strokes), so an "o" or a "0" stays a letter; a
  *       narrow loop under SMALL units is a letter too. Loops lean to circles: one becomes an ellipse only when it is
  *       big and clearly skewed (longer than OVAL_LONG, its axes' ratio under OVAL_SKEW).
+ *       Four corners or three are matched to the cleanest figure that fits them (QUADS, TRIANGLES: square, rectangle,
+ *       rhombus, isosceles trapezoid, parallelogram, trapezoid; equilateral, right isosceles, isosceles, right), each
+ *       when no corner has to move more than its tolerance (a share of the mean side); else the corners as drawn.
+ *       Arrows: a shaft (straight, or curved and kept as drawn) with barbs flicked back at one end or both, at least
+ *       as long as a closed shape must be big; a "V" held with its tip at the end of a line in `near` becomes a head
+ *       on that end, along the line; a big, even "V" on its own an even chevron.
  *       shapes: false → only the straight line, from any stroke long enough (the pad's snap before shapes)
  *   shape { kind, xy, pivot, ang? }
- *       kind: 'line' | 'circle' | 'ellipse' | 'rect' | 'triangle' | 'quad'
+ *       kind: 'line' | 'arrow' | 'arrowhead' | 'chevron' | 'circle' | 'ellipse' | 'square' | 'rect' | 'rhombus' |
+ *         'iso-trapezoid' | 'parallelogram' | 'trapezoid' | 'quad' | 'equilateral' | 'right-isosceles' |
+ *         'isosceles' | 'right-triangle' | 'triangle'
  *       xy: the outline as flat [x, y, …] (a closed one ends where it starts; corners doubled so they draw sharp)
- *       pivot: the point it turns and scales about while the pen keeps moving (a line's start, a closed shape's center)
- *       ang: the orientation of a rectangle or an ellipse (radians), kept square to the page when near it
- *   follow(shape, from, to) → shape       turned and scaled about its pivot so that `from` lands on `to`
+ *       pivot: the point it turns and scales about while the pen keeps moving (a line's or arrow's start, a closed
+ *         shape's center)
+ *       ang: an ellipse's or a figure's orientation (radians; a figure's: its side or diagonal nearest the page's
+ *         axes), put square to the page within SQUARE_TO_PAGE
+ *   follow(shape, from, to) → shape       turned and scaled about its pivot so that `from` lands on `to` (an
+ *                                         arrowhead or a chevron stays where it is)
  *   strokePoints(xy, pressure) → p        the outline as a stroke's points
  *   holdWatch({ ms, px, onHold, clock }) → { move(x, y), stop() }
  *       onHold() once the pen has stayed within `px` of one spot for `ms`; `clock` gives setTimeout / clearTimeout
@@ -48,8 +59,20 @@ const POLY_ERR = 0.025;
 const POLY_MAX = 0.09;
 const POLY_BETTER = 0.7; // a polygon wins over the ellipse when its error is under this share of the ellipse's
 const STRAIGHT = 28 * DEG; // a corner turning less than this is no corner
-const SPIKE = 150 * DEG; // one turning more is the pen doubling back
-const RIGHT = 18 * DEG; // a four-sided figure whose angles are all this close to right is a rectangle
+const SPIKE = 165 * DEG; // one turning more is the pen doubling back
+const SHAFT_TURN = 60 * DEG; // an arrow's shaft bends less than this at each corner (a head's barb turns back far more)
+const BARB_BACK = 75 * DEG; // a barb leaves the tip at most this far from straight back along the shaft
+const BARB_ONE = 55 * DEG; // a lone barb at most this far (wider is a check mark)
+const BARB_LEAST = 6 * DEG;
+const HEAD_MAX = 0.55; // a head is at most this share of its shaft long…
+const HEAD_MIN = 0.07; // …and at least this share (less is a flick of the pen)
+const BARB_ANG = 28 * DEG; // a clean head's barbs, either side of the shaft
+const BARB_MIN = 0.05; // its barbs' length: as drawn, kept between these shares of the shaft
+const BARB_MAX = 0.35;
+const V_EVEN = 0.4; // a chevron's shorter arm is at least this share of its longer…
+const V_ALONE = 0.75; // …and on its own (no line to point), this share, its opening at most V_OPEN (an L or a 7 stays)
+const V_OPEN = 80 * DEG;
+const ATTACH = 0.7; // a chevron's tip this close to a line's end (a share of its arms' length, at least 10 units) is its head
 const SQUARE_TO_PAGE = 7 * DEG; // a rectangle or ellipse this close to the page's axes is put square to them
 const FOLLOW_SNAP = 3 * DEG;
 
@@ -67,8 +90,14 @@ export function recognize(p, { shapes = true, near = null } = {}) {
   const chord = dist(first, last);
   if (!shapes) return chord >= MIN_LINE ? line(first, last) : null;
   const len = pathLength(pts);
+  const least = Math.max(MIN_SHAPE, LETTER_K * letterHeight(near));
+  const v = chevron(pts);
+  const head = v && headOnLine(v, near, least);
+  if (head) return head;
+  const arrow = arrowShape(pts, least);
+  if (arrow) return arrow;
   if (chord >= MIN_LINE && len <= chord * LINE_PATH && maxOffLine(pts, first, last) <= Math.max(3, chord * LINE_DEV)) return line(first, last);
-  return closedShape(pts, len, Math.max(MIN_SHAPE, LETTER_K * letterHeight(near)));
+  return closedShape(pts, len, least) ?? (v && freeChevron(v, least));
 }
 
 /** The median height of the last strokes of writing (under WRITING units tall, more than a dot); 0 with too few. */
@@ -301,7 +330,7 @@ function ellipseShape({ cx, cy, a, b, ang }) {
 // ---------------------------------------------------------------- polygons
 
 /** Ramer–Douglas–Peucker: the indices of the points kept. */
-function simplify(pts, eps) {
+function simplifyAt(pts, eps) {
   const keep = new Uint8Array(pts.length);
   keep[0] = keep[pts.length - 1] = 1;
   const stack = [[0, pts.length - 1]];
@@ -322,9 +351,10 @@ function simplify(pts, eps) {
     }
   }
   const out = [];
-  keep.forEach((k, i) => k && out.push(pts[i]));
+  keep.forEach((k, i) => k && out.push(i));
   return out;
 }
+const simplify = (pts, eps) => simplifyAt(pts, eps).map((i) => pts[i]);
 
 function segDist(q, a, b) {
   const dx = b[0] - a[0];
@@ -397,51 +427,321 @@ export function fitPolygon(pts, diag) {
   return { corners: v, err: sum / pts.length / diag, max: max / diag };
 }
 
+// ---- clean forms: the drawn corners are matched to the likeliest regular figure that fits them
+
+const centroid = (v) => [v.reduce((s, q) => s + q[0], 0) / v.length, v.reduce((s, q) => s + q[1], 0) / v.length];
+/** Twice the signed area (its sign: the direction the corners go round). */
+function area2(v) {
+  let a = 0;
+  for (let i = 0; i < v.length; i++) {
+    const [x0, y0] = v[i];
+    const [x1, y1] = v[(i + 1) % v.length];
+    a += x0 * y1 - x1 * y0;
+  }
+  return a;
+}
+const rot = ([x, y], t) => [x * Math.cos(t) - y * Math.sin(t), x * Math.sin(t) + y * Math.cos(t)];
+const add = (a, b, k = 1) => [a[0] + k * b[0], a[1] + k * b[1]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+const angOf = (d) => Math.atan2(d[1], d[0]);
+const wrap = (t) => Math.atan2(Math.sin(t), Math.cos(t));
+/** The corners turned by k places (the same figure, starting elsewhere). */
+const shift = (v, k) => v.map((_, i) => v[(i + k) % v.length]);
+
+/** The template `w` placed (turned, scaled, moved) to fit the corners `v` best, corner for corner (least squares). */
+function placed(v, w) {
+  const [vx, vy] = centroid(v);
+  const [wx, wy] = centroid(w);
+  let re = 0;
+  let im = 0;
+  let den = 0;
+  for (let i = 0; i < v.length; i++) {
+    const zx = v[i][0] - vx;
+    const zy = v[i][1] - vy;
+    const ux = w[i][0] - wx;
+    const uy = w[i][1] - wy;
+    re += ux * zx + uy * zy;
+    im += ux * zy - uy * zx;
+    den += ux * ux + uy * uy;
+  }
+  return w.map(([x, y]) => {
+    const ux = x - wx;
+    const uy = y - wy;
+    return [vx + (re * ux - im * uy) / den, vy + (im * ux + re * uy) / den];
+  });
+}
+/** A regular n-gon going round the same way as `v`. */
+const regular = (v, n) => Array.from({ length: n }, (_, k) => [Math.cos((TAU * k) / n), Math.sign(area2(v)) * Math.sin((TAU * k) / n)]);
+
+/** The four corners as a center and two half diagonals: c + p, c + q, c - p, c - q (a parallelogram's). */
+function halves(v) {
+  return { c: centroid(v), p: [(v[0][0] - v[2][0]) / 2, (v[0][1] - v[2][1]) / 2], q: [(v[1][0] - v[3][0]) / 2, (v[1][1] - v[3][1]) / 2] };
+}
+const fromHalves = ({ c, p, q }) => [add(c, p), add(c, q), add(c, p, -1), add(c, q, -1)];
+/** Two directions turned towards each other (or apart) by half the difference each until they are a right angle apart. */
+function squareUp(p, q) {
+  const t = wrap(angOf(q) - angOf(p));
+  const d = (t - Math.sign(t || 1) * (Math.PI / 2)) / 2;
+  return [rot(p, d), rot(q, -d)];
+}
+/** Two vectors brought to their mean length. */
+function evenUp(p, q) {
+  const lp = Math.hypot(...p);
+  const lq = Math.hypot(...q);
+  const l = (lp + lq) / 2;
+  return [[(p[0] * l) / lp, (p[1] * l) / lp], [(q[0] * l) / lq, (q[1] * l) / lq]];
+}
+/** One pair of opposite sides (0–1 and 3–2) made parallel, each kept at its corners' mean height across; iso: centred on one axis. */
+function trapezoid(v, iso) {
+  const d = add(sub(v[1], v[0]), sub(v[2], v[3]));
+  if (sub(v[1], v[0])[0] * sub(v[2], v[3])[0] + sub(v[1], v[0])[1] * sub(v[2], v[3])[1] <= 0) return null;
+  const t = angOf(d);
+  const o = centroid(v);
+  const uw = v.map((q) => rot(sub(q, o), -t));
+  const wa = (uw[0][1] + uw[1][1]) / 2;
+  const wb = (uw[2][1] + uw[3][1]) / 2;
+  let sa = 0;
+  let sb = 0;
+  if (iso) {
+    const ma = (uw[0][0] + uw[1][0]) / 2;
+    const mb = (uw[2][0] + uw[3][0]) / 2;
+    sa = (mb - ma) / 2;
+    sb = (ma - mb) / 2;
+  }
+  const out = [[uw[0][0] + sa, wa], [uw[1][0] + sa, wa], [uw[2][0] + sb, wb], [uw[3][0] + sb, wb]];
+  return out.map((q) => add(o, rot(q, t)));
+}
+/** Of the figures from `fit(corners turned by k)`, the one closest to `v`, turned back. */
+function bestTurn(v, fit) {
+  let best = null;
+  for (let k = 0; k < v.length; k++) {
+    const f = fit(shift(v, k));
+    if (!f) continue;
+    const g = shift(f, v.length - k);
+    const e = moved(v, g);
+    if (!best || e < best.e) best = { f: g, e };
+  }
+  return best?.f ?? null;
+}
+/** The most any corner moved. */
+const moved = (v, f) => Math.max(...v.map((q, i) => dist(q, f[i])));
+
+/** Quadrilaterals and triangles, the cleanest first; each fits when no corner moves more than `tol` of the mean side. */
+const QUADS = [
+  ['square', 0.07, (v) => placed(v, regular(v, 4))],
+  ['rect', 0.08, (v) => {
+    const h = halves(v);
+    [h.p, h.q] = evenUp(h.p, h.q);
+    return fromHalves(h);
+  }],
+  ['rhombus', 0.08, (v) => {
+    const h = halves(v);
+    [h.p, h.q] = squareUp(h.p, h.q);
+    return fromHalves(h);
+  }],
+  ['iso-trapezoid', 0.05, (v) => bestTurn(v, (u) => trapezoid(u, true))],
+  ['parallelogram', 0.07, (v) => fromHalves(halves(v))],
+  ['trapezoid', 0.05, (v) => bestTurn(v, (u) => trapezoid(u, false))],
+];
+const TRIANGLES = [
+  ['equilateral', 0.08, (v) => placed(v, regular(v, 3))],
+  ['right-isosceles', 0.08, (v) => bestTurn(v, (u) => placed(u, [[0, 0], [1, 0], [0, Math.sign(area2(u))]]))],
+  ['isosceles', 0.07, (v) => bestTurn(v, ([a, b, c]) => {
+    const [p, q] = evenUp(sub(b, a), sub(c, a));
+    return [a, add(a, p), add(a, q)];
+  })],
+  ['right-triangle', 0.07, (v) => bestTurn(v, ([a, b, c]) => {
+    const [p, q] = squareUp(sub(b, a), sub(c, a));
+    return [a, add(a, p), add(a, q)];
+  })],
+];
+/** Sides (and a rhombus's or square's diagonals) whose direction may be put square to the page. */
+const DIAGONALS = new Set(['square', 'rhombus']);
+
 function polygonShape(v) {
-  let cx = 0;
-  let cy = 0;
-  for (const [x, y] of v) {
-    cx += x / v.length;
-    cy += y / v.length;
-  }
+  const side = v.reduce((s, q, i) => s + dist(q, v[(i + 1) % v.length]), 0) / v.length;
   let kind = v.length === 3 ? 'triangle' : 'quad';
-  let ang;
-  if (v.length === 4 && v.every((_, i) => Math.abs(turnAt(v, i) - Math.PI / 2) < RIGHT)) {
-    // a rectangle: its orientation from the sides' directions (averaged a quarter turn apart), its sides where the
-    // corners on them are on average
-    let sx = 0;
-    let sy = 0;
-    for (let i = 0; i < 4; i++) {
-      const a = v[i];
-      const b = v[(i + 1) % 4];
-      const l = dist(a, b);
-      const t = 4 * Math.atan2(b[1] - a[1], b[0] - a[0]);
-      sx += l * Math.cos(t);
-      sy += l * Math.sin(t);
+  for (const [name, tol, fit] of v.length === 3 ? TRIANGLES : QUADS) {
+    const f = fit(v);
+    if (f && moved(v, f) <= tol * side) {
+      kind = name;
+      v = f;
+      break;
     }
-    ang = squared(Math.atan2(sy, sx) / 4);
-    const c = Math.cos(ang);
-    const s = Math.sin(ang);
-    const us = v.map(([x, y]) => (x - cx) * c + (y - cy) * s).sort((p, q) => p - q);
-    const ws = v.map(([x, y]) => -(x - cx) * s + (y - cy) * c).sort((p, q) => p - q);
-    const u0 = (us[0] + us[1]) / 2;
-    const u1 = (us[2] + us[3]) / 2;
-    const w0 = (ws[0] + ws[1]) / 2;
-    const w1 = (ws[2] + ws[3]) / 2;
-    const at = (u, w) => [cx + u * c - w * s, cy + u * s + w * c];
-    v = [at(u0, w0), at(u1, w0), at(u1, w1), at(u0, w1)];
-    [cx, cy] = at((u0 + u1) / 2, (w0 + w1) / 2);
-    kind = 'rect';
   }
-  const xy = [v[0][0], v[0][1]];
-  for (let i = 1; i < v.length; i++) xy.push(v[i][0], v[i][1], v[i][0], v[i][1]);
-  xy.push(v[0][0], v[0][1]);
-  return kind === 'rect' ? { kind, xy, pivot: [cx, cy], ang } : { kind, xy, pivot: [cx, cy] };
+  // the side (or diagonal) nearest the page's axes: put square to them when within SQUARE_TO_PAGE
+  const dirs = v.map((q, i) => sub(v[(i + 1) % v.length], q));
+  if (DIAGONALS.has(kind)) dirs.push(sub(v[2], v[0]), sub(v[3], v[1]));
+  let turn = Infinity;
+  let ang = 0;
+  for (const d of dirs) {
+    const a = angOf(d);
+    const q = Math.round(a / (Math.PI / 2)) * (Math.PI / 2);
+    if (Math.abs(q - a) < Math.abs(turn)) {
+      turn = q - a;
+      ang = a;
+    }
+  }
+  const pivot = centroid(v);
+  if (Math.abs(turn) < SQUARE_TO_PAGE) {
+    v = v.map((q) => add(pivot, rot(sub(q, pivot), turn)));
+    ang = wrap(ang + turn) + 0;
+    ang = Math.round(ang / (Math.PI / 2)) * (Math.PI / 2) + 0;
+  }
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  const xy = [r3(v[0][0]), r3(v[0][1])];
+  for (let i = 1; i < v.length; i++) xy.push(r3(v[i][0]), r3(v[i][1]), r3(v[i][0]), r3(v[i][1]));
+  xy.push(xy[0], xy[1]);
+  return { kind, xy, pivot, ang };
+}
+
+// ---------------------------------------------------------------- arrows
+
+/** Turning between segments a→b and b→c (0 straight on, π doubling back). */
+const turnOf = (a, b, c) => Math.abs(wrap(angOf(sub(c, b)) - angOf(sub(b, a))));
+const unit = (d) => {
+  const l = Math.hypot(d[0], d[1]);
+  return [d[0] / l, d[1] / l];
+};
+const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+
+/** The direction a stroke leaves through its end `pts[pts.length - 1]`, from a point `back` units before it. */
+function endDir(pts, back) {
+  const end = pts[pts.length - 1];
+  for (let i = pts.length - 2; i >= 0; i--) if (dist(pts[i], end) >= back) return unit(sub(end, pts[i]));
+  return unit(sub(end, pts[0]));
+}
+
+/** A clean head at `tip` pointing along `dir` (unit), its barbs `len` long: [barb, tip, tip, barb]. */
+function headAt(tip, dir, len) {
+  const back = [-dir[0] * len, -dir[1] * len];
+  return [add(tip, rot(back, BARB_ANG)), tip, tip, add(tip, rot(back, -BARB_ANG))];
+}
+
+/**
+ * The head drawn after a shaft's tip: `chain` from the tip on (barb tips, and returns to the tip between them), `dir`
+ * the way the shaft points. Its barbs' mean length, or 0 when the chain is no head.
+ */
+function headOf(chain, dir, shaft) {
+  const tip = chain[0];
+  const ds = chain.slice(1).map((q) => dist(q, tip));
+  const most = Math.max(...ds);
+  if (most > HEAD_MAX * shaft || most < Math.max(8, HEAD_MIN * shaft)) return 0;
+  const barbs = [];
+  for (let i = 1; i < chain.length; i++) {
+    const d = ds[i - 1];
+    if (d <= 0.35 * most) continue; // back to the tip, for the other barb
+    if (d < 0.5 * most) return 0;
+    const out = sub(chain[i], tip);
+    const back = Math.acos(Math.max(-1, Math.min(1, -dot(out, dir) / d)));
+    if (back < BARB_LEAST || back > BARB_BACK) return 0;
+    barbs.push({ side: Math.sign(cross(dir, out)), d, back });
+  }
+  if (barbs.length === 1 && barbs[0].back > BARB_ONE) return 0;
+  if (!barbs.length || barbs.length > 2 || (barbs.length === 2 && barbs[0].side === barbs[1].side)) return 0;
+  return barbs.reduce((s, b) => s + b.d, 0) / barbs.length;
+}
+
+/**
+ * An arrow in one stroke: a shaft (straight, or curved and kept as drawn) with a head at one end or both, the head
+ * drawn as barbs flicked back from the tip. The shaft is at least `least` long (a → in writing stays ink).
+ */
+function arrowShape(pts, least) {
+  const [x0, y0, x1, y1] = box(pts);
+  const at = simplifyAt(pts, Math.max(1.5, 0.025 * Math.hypot(x1 - x0, y1 - y0)));
+  const v = at.map((i) => pts[i]);
+  if (v.length < 3) return null;
+  let i = 0;
+  for (let k = 1; k + 1 < v.length; k++) if (dist(v[k], v[k + 1]) > dist(v[i], v[i + 1])) i = k;
+  let s = i;
+  let e = i + 1;
+  while (s > 0 && turnOf(v[s - 1], v[s], v[s + 1]) < SHAFT_TURN) s--;
+  while (e + 1 < v.length && turnOf(v[e - 1], v[e], v[e + 1]) < SHAFT_TURN) e++;
+  if (s === 0 && e === v.length - 1) return null;
+  const A = v[s];
+  const B = v[e];
+  const shaft = pts.slice(at[s], at[e] + 1);
+  const chord = dist(A, B);
+  if (chord < least || dist(pts[0], pts[pts.length - 1]) < 0.3 * chord) return null; // a closed stroke is a figure
+  const straight = maxOffLine(shaft, A, B) <= Math.max(3, chord * LINE_DEV);
+  const back = Math.min(40, 0.2 * chord);
+  const dirB = straight ? unit(sub(B, A)) : endDir(shaft, back);
+  const dirA = straight ? unit(sub(A, B)) : endDir([...shaft].reverse(), back);
+  const la = s > 0 ? headOf(v.slice(0, s + 1).reverse(), dirA, chord) : 0;
+  const lb = e < v.length - 1 ? headOf(v.slice(e), dirB, chord) : 0;
+  if ((s > 0 && !la) || (e < v.length - 1 && !lb)) return null;
+  const size = (l) => Math.min(BARB_MAX * chord, Math.max(BARB_MIN * chord, l));
+  const xy = [];
+  const push = (...qs) => qs.forEach((q) => xy.push(q[0], q[1]));
+  if (la) {
+    const [b1, , , b2] = headAt(A, dirA, size(la));
+    push(b1, A, A, b2, b2, A, A);
+  } else push(A);
+  if (!straight) push(...shaft.slice(1, -1));
+  if (lb) {
+    const [b1, , , b2] = headAt(B, dirB, size(lb));
+    push(B, B, b1, b1, B, B, b2);
+  } else push(B);
+  return { kind: 'arrow', xy, pivot: A };
+}
+
+/** A stroke that is a "V": its tip and two arm ends, or null. */
+function chevron(pts) {
+  const [x0, y0, x1, y1] = box(pts);
+  const v = simplify(pts, Math.max(1.5, 0.08 * Math.hypot(x1 - x0, y1 - y0)));
+  if (v.length !== 3) return null;
+  const [a, tip, b] = v;
+  const la = dist(a, tip);
+  const lb = dist(b, tip);
+  if (Math.min(la, lb) < V_EVEN * Math.max(la, lb)) return null;
+  const open = Math.abs(wrap(angOf(sub(a, tip)) - angOf(sub(b, tip))));
+  if (open < 20 * DEG || open > 130 * DEG) return null;
+  return { a, tip, b, len: (la + lb) / 2, even: Math.min(la, lb) / Math.max(la, lb), open, axis: unit(add(unit(sub(tip, a)), unit(sub(tip, b)))) };
+}
+
+/**
+ * A "V" held with its tip at the end of a line on the page (a stroke at least `least` long, straight near that end):
+ * a clean head on that end, along the line.
+ */
+function headOnLine(v, near, least) {
+  const reach = Math.max(10, ATTACH * v.len);
+  let best = null;
+  for (const s of near ?? []) {
+    if (s.k === 1 || s.p.length < 6) continue;
+    const pts = [];
+    for (let i = 0; i + 1 < s.p.length; i += 3) pts.push([s.p[i], s.p[i + 1]]);
+    if (dist(pts[0], pts[pts.length - 1]) < least) continue;
+    for (const end of [pts, [...pts].reverse()]) {
+      const d = dist(end[end.length - 1], v.tip);
+      if (d > reach || (best && d >= best.d)) continue;
+      const dir = endDir(end, Math.min(40, 0.25 * pathLength(end)));
+      // the V opens back along the line
+      if (dot(dir, v.axis) < Math.cos(45 * DEG)) continue;
+      best = { d, tip: end[end.length - 1], dir, line: pathLength(end) };
+    }
+  }
+  if (!best) return null;
+  const len = Math.min(BARB_MAX * best.line, Math.max(BARB_MIN * best.line, v.len));
+  const xy = headAt(best.tip, best.dir, len).flat();
+  return { kind: 'arrowhead', xy, pivot: best.tip };
+}
+
+/** A "V" on its own, at least `least` across: made even about its own axis. */
+function freeChevron(v, least) {
+  if (Math.max(dist(v.a, v.b), v.len) < least || v.even < V_ALONE || v.open > V_OPEN) return null;
+  const half = Math.abs(wrap(angOf(sub(v.a, v.tip)) - angOf(sub(v.b, v.tip)))) / 2;
+  const back = [-v.axis[0] * v.len, -v.axis[1] * v.len];
+  let a = add(v.tip, rot(back, half));
+  let b = add(v.tip, rot(back, -half));
+  if (dist(a, v.a) + dist(b, v.b) > dist(b, v.a) + dist(a, v.b)) [a, b] = [b, a];
+  return { kind: 'chevron', xy: [...a, ...v.tip, ...v.tip, ...b], pivot: v.tip };
 }
 
 // ---------------------------------------------------------------- after the snap
 
 export function follow(shape, from, to) {
+  if (shape.kind === 'arrowhead' || shape.kind === 'chevron') return shape; // in place: on its line, or as drawn
   const [ox, oy] = shape.pivot;
   const ux = from[0] - ox;
   const uy = from[1] - oy;
