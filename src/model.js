@@ -6,7 +6,9 @@
  * when the view is resized or zoomed. y grows down; a page is `h` units tall and may grow.
  *
  * In memory (what every function here takes):
- *   page   { id, h, strokes }
+ *   page   { id, h, strokes, bg? }
+ *   bg     { src, w, h }: a picture printed at the page's top left, under the ink, `w` × `h` units (the problem being
+ *          worked on, rendered once by material.js so every device shows the same pixels); src a data: URL
  *   stroke { id, c, w, p, k? }
  *     c  color: a palette index (PALETTE) or a CSS color string ('#1f6c9f')
  *     w  pen size in units (a highlighter: its width)
@@ -15,12 +17,13 @@
  *
  * File format (`ink` version 1), what parse() reads and stringify() writes, one stroke per line so it diffs well:
  *   {"ink":1,"width":1000,"pages":[
- *   {"id":"k3f9qa","h":720,"strokes":[
+ *   {"id":"k3f9qa","h":720,"bg":{"src":"data:image/webp;base64,…","w":620,"h":540},"strokes":[
  *   {"id":"x81c0d","c":0,"w":2.6,"p":[1000,2000,50,1012,2003,55]},
  *   …]}]}
  *   p holds integers: x and y in tenths of a unit, pressure in hundredths. Readers ignore fields they don't know.
  *
  *   uid()                                  a short random id (pages and strokes)
+ *   readBg(raw) → bg | null                a page's picture as read from a file or an operation (null: none or bad)
  *   blankPage(h?, id?) → page
  *   parse(text | object | '' | null) → pages   tolerant: '' or nothing is one blank page; bad strokes are dropped
  *   stringify(pages) → text                toJSON(pages) → the same as an object
@@ -67,6 +70,16 @@ export const blankPage = (h = PAGE_H, id = uid()) => ({ id, h, strokes: [] });
 
 // ---------------------------------------------------------------- the file format
 
+/** A page's picture: a data: URL of an image (or an http(s) URL), its size in units within the page's width. */
+export function readBg(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.src !== 'string') return null;
+  if (!/^data:image\/(png|webp|jpeg|svg\+xml)[;,]/.test(raw.src) && !/^https?:\/\//.test(raw.src)) return null;
+  const w = Number(raw.w);
+  const h = Number(raw.h);
+  if (!(w > 0 && h > 0)) return null;
+  return { src: raw.src, w: Math.min(WIDTH, w), h: Math.min(MAX_H, h) };
+}
+
 const isColor = (c) => (Number.isInteger(c) && c >= 0 && c < PALETTE.length) || (typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c));
 
 /** Pages read from a document (text or parsed), dropping anything malformed. Nothing at all: one blank page. */
@@ -83,11 +96,15 @@ export function parse(input) {
   const raw = Array.isArray(data?.pages) ? data.pages : [];
   const pages = raw
     .filter((pg) => pg && Array.isArray(pg.strokes))
-    .map((pg) => ({
-      id: typeof pg.id === 'string' && pg.id ? pg.id : uid(),
-      h: Math.min(MAX_H, Math.max(120, Number(pg.h) || PAGE_H)),
-      strokes: pg.strokes.filter((s) => s && Array.isArray(s.p) && s.p.length >= 3 && s.p.length % 3 === 0).map(readStroke),
-    }));
+    .map((pg) => {
+      const bg = readBg(pg.bg);
+      return {
+        id: typeof pg.id === 'string' && pg.id ? pg.id : uid(),
+        h: Math.min(MAX_H, Math.max(120, Number(pg.h) || PAGE_H)),
+        strokes: pg.strokes.filter((s) => s && Array.isArray(s.p) && s.p.length >= 3 && s.p.length % 3 === 0).map(readStroke),
+        ...(bg ? { bg } : {}),
+      };
+    });
   return pages.length ? pages : [blankPage(PAGE_H, 'p1')];
 }
 
@@ -113,11 +130,11 @@ export function writeStroke(s) {
   return { id: s.id, c: s.c, w: s.w, p, ...(s.k === 1 ? { k: 1 } : {}) };
 }
 
-export const toJSON = (pages) => ({ ink: 1, width: WIDTH, pages: pages.map((pg) => ({ id: pg.id, h: pg.h, strokes: pg.strokes.map(writeStroke) })) });
+export const toJSON = (pages) => ({ ink: 1, width: WIDTH, pages: pages.map((pg) => ({ id: pg.id, h: pg.h, ...(pg.bg ? { bg: pg.bg } : {}), strokes: pg.strokes.map(writeStroke) })) });
 
 export function stringify(pages) {
   const body = pages.map((pg) => {
-    const head = `{"id":${JSON.stringify(pg.id)},"h":${pg.h},"strokes":[`;
+    const head = `{"id":${JSON.stringify(pg.id)},"h":${pg.h},${pg.bg ? `"bg":${JSON.stringify(pg.bg)},` : ''}"strokes":[`;
     return pg.strokes.length ? `${head}\n${pg.strokes.map((s) => JSON.stringify(writeStroke(s))).join(',\n')}]}` : `${head}]}`;
   });
   return `{"ink":1,"width":${WIDTH},"pages":[\n${body.join(',\n')}]}`;

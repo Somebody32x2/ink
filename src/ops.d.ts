@@ -4,7 +4,8 @@ export type Op =
   | { t: 'pages'; pages: { id: string; h: number }[] }
   | { t: 'add'; page: string; strokes: FileStroke[] }
   | { t: 'set'; strokes: FileStroke[] }
-  | { t: 'del'; ids: string[] };
+  | { t: 'del'; ids: string[] }
+  | { t: 'bg'; page: string; bg: import('./model').Background | null };
 
 export interface Snapshot {
   pages: { id: string; h: number }[];

@@ -18,12 +18,7 @@
  *         with position: absolute)
  *       hoverButton: the stylus side button held erases along the pen's moves, touching or hovering (for Android
  *         WebView hosts without an app of their own, which report a held button only that way; see below)
- *       material: an HTML string or a Node printed at the top of the first page (the problem, its figure, its options):
- *         laid out at `materialWidth` CSS px (default 640), shown `materialSize` of the page's width (default 1; less
- *         leaves room to write beside it, from the left edge) and scaled with the page like the ink, so writing next
- *         to it lines up on every device and at every zoom. It sits under the ink and is not part of the document: the
- *         pen and the eraser never touch it, and it is not in pad.images() or pad.svg(). The first page grows to
- *         leave room under it (materialRoom units, default 480; a change, so a synced document keeps the height)
+ *       room: units left to write under a page's picture (default 480): setBackground grows the page to leave them
  *       chrome: 'full' (default) | 'compact': full screen's chrome. 'full' puts a row with the header and Done above
  *         the toolbar row; 'compact' keeps one row for the most paper: the header as one slim line at the start of
  *         the toolbar (cut short; a tap or Enter on it opens the whole header in a panel below, a tap outside or
@@ -35,7 +30,12 @@
  *   pad.hasInk            any stroke on any page
  *   pad.version           bumped on every change
  *   pad.sheet             the paper shown ('grid', 'lines', 'dots', 'plain')
- *   pad.materialH         the material's height in page units (0 without one, or before it is laid out)
+ *   pad.background        the first page's picture (model.js bg: { src, w, h }) or null
+ *   pad.setBackground(bg) the first page's picture, shown at its top left under the ink (the problem worked on,
+ *                         rendered once by material.js renderMaterial, so every device shows the same pixels and ink
+ *                         lines up with it everywhere); the page grows to leave `room` under it. A change of the
+ *                         document (onChange, synced as a 'bg' operation), not undoable; null removes it. The pen
+ *                         and the eraser never touch it; a dark theme shows it through --ink-bg-filter.
  *   pad.restyle()         reads the --ink-c* colors again (a host's own theme switch; the system's is followed)
  *   pad.onChange(fn) → unsubscribe     fn({ remote }) after every change (remote: it came from applyRemote)
  *   pad.onDraft(fn) → unsubscribe      while a stroke is drawn, fn({ page, stroke }) every DRAFT_MS (page: its id;
@@ -45,8 +45,8 @@
  *   pad.setPages(pages)   replaces everything (loaded later, say), not undoable
  *   pad.applyRemote(ops)  changes from another device (ops.js), not undoable
  *   pad.images({ max, material }) → Promise<{ blobs, dropped }>   the pages with ink as PNGs on white, cropped to the
- *                         ink, tall ones cut between lines of writing (model.js imagePlan); material: true draws the
- *                         material under the ink on the first page too (ink alone where the browser can't)
+ *                         ink, tall ones cut between lines of writing (model.js imagePlan); material: true draws each
+ *                         page's picture under the ink too (the same image every device shows)
  *   pad.svg()             the ink as SVG (model.js toSVG, print colors)
  *   pad.setFull(on)       enter or leave full screen
  *   pad.clear()           every page blank, not undoable
@@ -82,13 +82,13 @@
  * to the tool before when the button lets go (or the pen leaves the paper).
  *
  * Pure helpers (no DOM): widthOf(prefs, hl) the pen's or highlighter's size in a prefs record; toUnits(x, y, rect, h)
- * a screen point in page units; SIZE_RANGE the size sliders' bounds; materialUnits(px, materialWidth) a material's
- * height in page units; roomFor(units, room) the first page's least height under such a material; readPen(e,
+ * a screen point in page units; SIZE_RANGE the size sliders' bounds; roomFor(units, room) a page's least height under
+ * a picture `units` tall; readPen(e,
  * touching) and buttonWatch() the side button's presses from pointer events; buttonPrefs(raw) the side button's
  * choices; nextInCycle(list, current).
  */
 import {
-  WIDTH, GROW_H, parse, MAX_H, SIZES, HL_SIZES, HL_ALPHA, PALETTE, uid, blankPage, addPoint, strokeBox, hitStroke,
+  WIDTH, GROW_H, parse, readBg, MAX_H, SIZES, HL_SIZES, HL_ALPHA, PALETTE, uid, blankPage, addPoint, strokeBox, hitStroke,
   traceStroke, imagePlan, unionBox, inLasso, moved, byLayer, printColor, toSVG, widthAt,
 } from './model.js';
 import { apply as applyOps } from './ops.js';
@@ -176,12 +176,7 @@ export function widthOf(prefs, hl) {
   return sizes[hl ? prefs?.hlSize : prefs?.size] ?? sizes[1];
 }
 
-/**
- * A material laid out `px` CSS px tall at `materialWidth` px wide and shown `size` of the page's width (0–1), in page
- * units (the page is WIDTH units wide).
- */
-export const materialUnits = (px, materialWidth = 640, size = 1) => Math.ceil((Math.max(0, px) * WIDTH * size) / materialWidth);
-/** The least height of the first page under a material `units` tall: room to write under it, on the 40-unit ruling. */
+/** The least height of a page under a picture `units` tall: room to write under it, on the 40-unit ruling. */
 export const roomFor = (units, room = 480) => Math.min(MAX_H, Math.ceil((units + room) / 40) * 40);
 
 // ---------------------------------------------------------------- the stylus side button
@@ -315,7 +310,7 @@ export function penSeen(prefsKey = 'ink.prefs') {
   }
 }
 
-export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', buttonKey = 'ink.button', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null, hoverButton = false, chrome = 'full', material = null, materialWidth = 640, materialSize = 1, materialRoom = 480, shapes = true } = {}) {
+export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', buttonKey = 'ink.button', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null, hoverButton = false, chrome = 'full', room: materialRoom = 480, shapes = true } = {}) {
   const compact = chrome === 'compact';
   const readPrefs = () => {
     try {
@@ -602,14 +597,6 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   const scroller = el('div', { class: 'ink-scroll' }, sheets, addBtn, flashNode);
   const node = el('section', { class: ['ink', compact && 'ink-compact'], 'aria-label': label, tabindex: '-1' }, head, bar, scroller);
   const marker = document.createComment('paper');
-  // printed under the ink on the first page (never part of the document)
-  const matShare = Math.min(1, Math.max(0.2, Number(materialSize) || 1));
-  const matNode = material ? el('div', { class: ['ink-material', matShare < 1 && 'is-part'], 'aria-hidden': 'true', style: { width: `${materialWidth}px` } }) : null;
-  if (matNode) {
-    if (typeof material === 'string') matNode.innerHTML = material;
-    else matNode.append(material);
-  }
-  let matH = 0; // units
 
   // ---- state painting ----
   function paintTools() {
@@ -740,14 +727,14 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
         const canvas = el('canvas', { class: 'ink-ink', 'aria-hidden': 'true' });
         const remove = el('button', { type: 'button', class: 'ink-btn ink-icon ink-remove', 'aria-label': 'Remove this page', title: 'Remove this page' }, icon('cross'));
         const tag = el('span', { class: 'ink-tag' });
-        const pageNode = el('div', { class: 'ink-page' }, canvas, tag, remove);
-        v = { node: pageNode, canvas, g: canvas.getContext('2d'), ratio: 1, tag, remove, page: pg };
+        const bgImg = el('img', { class: 'ink-bg', alt: '', 'aria-hidden': 'true', draggable: 'false', hidden: true });
+        const pageNode = el('div', { class: 'ink-page' }, bgImg, canvas, tag, remove);
+        v = { node: pageNode, canvas, g: canvas.getContext('2d'), ratio: 1, tag, remove, page: pg, bgImg };
         remove.addEventListener('click', () => removePage(v.page));
         viewOfNode.set(pageNode, v);
         views.set(pg, v);
         dirty.add(pg);
       }
-      if (matNode && i === 0 && matNode.parentNode !== v.node) v.node.prepend(matNode);
       v.tag.textContent = pages.length > 1 ? `${i + 1} / ${pages.length}` : '';
       v.remove.hidden = pages.length < 2;
       sheets.append(v.node); // in order
@@ -763,6 +750,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     const cssW = WIDTH * scale;
     const cssH = pg.h * scale;
     v.node.style.height = `${cssH + edge}px`; // border-box: the canvas gets cssH
+    paintBg(v);
     const dpr = window.devicePixelRatio || 1;
     const ratio = Math.min(dpr, Math.sqrt(MAX_PX / Math.max(1, cssW * cssH)));
     const w = Math.max(1, Math.round(cssW * ratio));
@@ -773,6 +761,19 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       v.ratio = ratio;
       dirty.add(pg);
     }
+  }
+
+  /** A page's picture: the same image at the same units on every device, under the canvas. */
+  function paintBg(v) {
+    const bg = v.page.bg;
+    v.bgImg.hidden = !bg;
+    if (!bg) {
+      v.bgImg.removeAttribute('src');
+      return;
+    }
+    if (v.bgImg.getAttribute('src') !== bg.src) v.bgImg.src = bg.src;
+    v.bgImg.style.width = `${bg.w * scale}px`;
+    v.bgImg.style.height = `${bg.h * scale}px`;
   }
 
   /** In full screen the pages fill the screen's width at 100 %, times the zoom. */
@@ -797,7 +798,6 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     const changed = Math.abs(next - scale) > 1e-4;
     scale = next;
     node.style.setProperty('--ink-unit', `${scale}px`);
-    if (matNode) matNode.style.transform = `scale(${(WIDTH * scale * matShare) / materialWidth})`;
     for (const pg of pages) {
       if (changed) dirty.add(pg);
       sizePage(pg);
@@ -819,6 +819,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   function drawPage(pg) {
     const v = views.get(pg);
     if (!v || !scale) return;
+    paintBg(v);
     const { g, canvas, ratio } = v;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, canvas.width, canvas.height);
@@ -1385,99 +1386,32 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     schedule();
   }
 
-  /** The first page keeps room under the material: grown (a change) when it is shorter. */
-  function roomForMaterial() {
-    if (!matNode || destroyed || active) return;
-    matH = materialUnits(matNode.offsetHeight, materialWidth, matShare);
-    const need = roomFor(matH, materialRoom);
+  /** The first page's picture (setBackground): the page grows to leave `materialRoom` under it. A change. */
+  function setBackground(bg) {
     const first = pages[0];
-    if (!matH || !first || first.h >= need) return;
-    first.h = need;
-    sizePage(first);
-    flushDirty();
+    if (!first) return;
+    const next = readBg(bg);
+    if (next) first.bg = next;
+    else delete first.bg;
+    if (next) first.h = Math.max(first.h, roomFor(next.h, materialRoom));
+    dirty.add(first);
+    renderPages();
     changed();
   }
 
-  /** A canvas whose corner is opaque and light: a figure on white of its own. */
-  function lightCanvas(c) {
-    if (!(c instanceof HTMLCanvasElement) || !c.width || !c.height) return false;
-    try {
-      const probe = document.createElement('canvas');
-      probe.width = probe.height = 1;
-      const g = probe.getContext('2d');
-      g.drawImage(c, 0, 0, Math.min(4, c.width), Math.min(4, c.height), 0, 0, 1, 1);
-      const [r, gr, b, a] = g.getImageData(0, 0, 1, 1).data;
-      return a > 128 && (0.2126 * r + 0.7152 * gr + 0.0722 * b) / 255 > 0.6;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * The material as a picture for images({ material }): a copy of it with every computed style written inline, in an
-   * SVG foreignObject. { img, w, h (units on the page), invert (light text: a dark theme, so it is inverted onto the
-   * white export) }, or null without a material or when the browser can't draw it.
-   */
-  async function materialPicture() {
-    if (!matNode || !matNode.offsetHeight) return null;
-    try {
-      const lum = (color) => {
-        const [r = 0, g = 0, b = 0, a = 1] = color.match(/[\d.]+/g)?.map(Number) ?? [];
-        return { l: (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255, a };
-      };
-      // light text is a dark theme: the whole picture is inverted onto the white export, so what is light already
-      // (a picture, a figure on white) is inverted here first, and comes out as it is
-      const invert = lum(getComputedStyle(matNode).color).l > 0.5;
-      const UNTURNED = 'filter:invert(1) hue-rotate(180deg);';
-      const copy = matNode.cloneNode(true);
-      const from = [matNode, ...matNode.querySelectorAll('*')];
-      const to = [copy, ...copy.querySelectorAll('*')];
-      const turned = new Set(); // elements inverted back (their insides with them)
-      from.forEach((src, i) => {
-        const cs = getComputedStyle(src);
-        let text = '';
-        for (const p of cs) text += `${p}:${cs.getPropertyValue(p)};`;
-        if (invert && i > 0 && !turned.has(src.parentElement)) {
-          const bg = lum(cs.backgroundColor);
-          // pictures keep their colors; drawings in the theme's colors (inline SVG, a canvas on nothing) turn with the text
-          if (/^(IMG|VIDEO|PICTURE)$/.test(src.tagName) || cs.backgroundImage !== 'none' || (bg.a > 0.5 && bg.l > 0.6) || lightCanvas(src)) {
-            text += UNTURNED;
-            turned.add(src);
-          }
-        }
-        if (turned.has(src.parentElement)) turned.add(src);
-        to[i].setAttribute('style', text);
-        // what an SVG image can't load or draw: pictures become data URLs (when the page may read them)
-        try {
-          if (src instanceof HTMLCanvasElement) {
-            const img = document.createElement('img');
-            img.setAttribute('style', text);
-            img.src = src.toDataURL();
-            to[i].replaceWith(img);
-          } else if (src instanceof HTMLImageElement && src.complete && src.naturalWidth) {
-            const c = document.createElement('canvas');
-            c.width = src.naturalWidth;
-            c.height = src.naturalHeight;
-            c.getContext('2d').drawImage(src, 0, 0);
-            to[i].src = c.toDataURL();
-          }
-        } catch {}
-      });
-      copy.style.transform = 'none';
-      copy.style.background = 'transparent';
-      copy.style.border = '0';
-      const pxW = materialWidth;
-      const pxH = matNode.offsetHeight;
-      const xml = new XMLSerializer().serializeToString(copy);
-      const svgText = `<svg xmlns="http://www.w3.org/2000/svg" width="${pxW}" height="${pxH}"><foreignObject x="0" y="0" width="${pxW}" height="${pxH}">${xml}</foreignObject></svg>`;
-      const img = new Image();
-      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
-      await img.decode();
-      const k = (WIDTH * matShare) / pxW;
-      return { img, w: pxW * k, h: pxH * k, invert };
-    } catch {
-      return null;
-    }
+  /** Each page's picture as a loaded image (images({ material })), or none where it can't be read. */
+  async function bgImages() {
+    const out = new Map();
+    await Promise.all(pages.map(async (pg, i) => {
+      if (!pg.bg) return;
+      try {
+        const img = new Image();
+        img.src = pg.bg.src;
+        await img.decode();
+        out.set(i, { img, w: pg.bg.w, h: pg.bg.h });
+      } catch {}
+    }));
+    return out;
   }
 
   function growFor(page, bottom) {
@@ -1679,7 +1613,9 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   function clearAll() {
     if (active || (!hasInk() && pages.length < 2)) return;
     clearSelection();
-    const op = { t: 'clear', before: pages, after: [blankPage()] };
+    // the first page's picture stays: it is the problem, not the writing
+    const bg = pages[0]?.bg;
+    const op = { t: 'clear', before: pages, after: [bg ? { ...blankPage(roomFor(bg.h, materialRoom)), bg } : blankPage()] };
     apply(op, false);
     record(op);
   }
@@ -1841,12 +1777,8 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   document.addEventListener('contextmenu', onContextMenu, true);
   node.addEventListener('keydown', onKey);
   scheme.addEventListener('change', onScheme);
-  const watcher = new ResizeObserver((entries) => {
-    layout();
-    if (entries.some((e) => e.target === matNode)) roomForMaterial();
-  });
+  const watcher = new ResizeObserver(() => layout());
   watcher.observe(scroller);
-  if (matNode) watcher.observe(matNode);
 
   renderPages();
 
@@ -1856,7 +1788,6 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     if (sel && (!pages.includes(sel.page) || sel.strokes.some((s) => !sel.page.strokes.includes(s)))) clearSelection();
     pages.forEach((pg) => dirty.add(pg));
     renderPages();
-    if (matNode) queueMicrotask(roomForMaterial);
   }
 
   return {
@@ -1871,8 +1802,8 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       return version;
     },
     async images({ max = 6, material: withMaterial = false } = {}) {
-      let mat = withMaterial ? await materialPicture() : null;
-      const plan = imagePlan(pages, { maxImages: max, extra: mat ? [{ page: 0, box: [0, 0, mat.w, mat.h] }] : [] });
+      let mats = withMaterial ? await bgImages() : new Map();
+      const plan = imagePlan(pages, { maxImages: max, extra: [...mats].map(([page, m]) => ({ page, box: [0, 0, m.w, m.h] })) });
       const blobs = [];
       for (const tile of plan.tiles) {
         const canvas = document.createElement('canvas');
@@ -1882,11 +1813,8 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
         const paint = (withMat) => {
           g.fillStyle = '#ffffff';
           g.fillRect(0, 0, canvas.width, canvas.height);
-          if (withMat && tile.page === 0 && tile.y < mat.h) {
-            g.filter = mat.invert ? 'invert(1) hue-rotate(180deg)' : 'none';
-            g.drawImage(mat.img, -tile.x * plan.scale, -tile.y * plan.scale, mat.w * plan.scale, mat.h * plan.scale);
-            g.filter = 'none';
-          }
+          const mat = withMat && mats.get(tile.page);
+          if (mat && tile.y < mat.h) g.drawImage(mat.img, -tile.x * plan.scale, -tile.y * plan.scale, mat.w * plan.scale, mat.h * plan.scale);
           for (const stroke of byLayer(pages[tile.page].strokes)) {
             const b = strokeBox(stroke);
             if (b[3] < tile.y || b[1] > tile.y + tile.h) continue;
@@ -1894,13 +1822,13 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
           }
         };
         const png = () => new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-        paint(!!mat);
+        paint(mats.size > 0);
         let blob;
         try {
           blob = await png();
         } catch {
-          // the browser wouldn't let the material out (a tainted canvas): ink alone, from here on
-          mat = null;
+          // the browser wouldn't let a picture out (a tainted canvas, an http picture): ink alone, from here on
+          mats = new Map();
           paint(false);
           blob = await png();
         }
@@ -1931,12 +1859,13 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     clear() {
       if (active) cancelActive();
       clearSelection();
-      pages = [blankPage()];
+      // the picture stays: it is the problem, not the writing
+      const bg = pages[0]?.bg;
+      pages = [bg ? { ...blankPage(roomFor(bg.h, materialRoom)), bg } : blankPage()];
       undos.length = 0;
       redos.length = 0;
       renderPages();
       changed();
-      roomForMaterial();
     },
     onChange(fn) {
       listeners.add(fn);
@@ -1951,9 +1880,10 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     get sheet() {
       return sheetOf();
     },
-    get materialH() {
-      return matH;
+    get background() {
+      return pages[0]?.bg ?? null;
     },
+    setBackground,
     destroy() {
       if (destroyed) return;
       if (full) setFull(false);

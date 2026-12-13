@@ -172,3 +172,32 @@ test('SVG export crops each inked page and keeps highlighters translucent under 
   assert.match(parts[0], /viewBox="0 0 53\d /);
   assert.match(parts[1], /stroke-opacity="0.32"/);
 });
+
+test('a page picture survives the file format and the operations, and reaches a second copy identically', async () => {
+  const { parse, stringify, toJSON, readBg } = await import('../src/model.js');
+  const { snapshot, diff, apply } = await import('../src/ops.js');
+  const bg = { src: 'data:image/webp;base64,UklGRg==', w: 620, h: 455 };
+  const pages = [{ id: 'p1', h: 960, strokes: [], bg }];
+  assert.deepEqual(parse(stringify(pages))[0].bg, bg, 'stringify / parse');
+  assert.deepEqual(parse(toJSON(pages))[0].bg, bg, 'toJSON / parse');
+  assert.equal(readBg({ src: 'javascript:alert(1)', w: 10, h: 10 }), null, 'only pictures');
+  assert.equal(readBg({ src: bg.src, w: 0, h: 10 }), null);
+  assert.equal(readBg({ src: bg.src, w: 5000, h: 10 }).w, 1000, 'within the page width');
+  assert.equal(parse('{"ink":1,"pages":[{"id":"p1","h":720,"bg":{"src":"nope"},"strokes":[]}]}')[0].bg, undefined, 'a bad picture is dropped');
+  // a device adds the picture: one operation, and another device's copy ends the same
+  const mine = [{ id: 'p1', h: 720, strokes: [] }];
+  const theirs = [{ id: 'p1', h: 720, strokes: [] }];
+  const snap = snapshot(mine);
+  mine[0].bg = bg;
+  mine[0].h = 960;
+  const ops = diff(snap, mine);
+  assert.deepEqual(ops.map((o) => o.t), ['pages', 'bg']);
+  apply(theirs, JSON.parse(JSON.stringify(ops)));
+  assert.deepEqual(theirs, mine);
+  assert.deepEqual(diff(snapshot(mine), mine), [], 'nothing more to send');
+  // removed again
+  const snap2 = snapshot(mine);
+  delete mine[0].bg;
+  apply(theirs, diff(snap2, mine));
+  assert.equal(theirs[0].bg, undefined);
+});

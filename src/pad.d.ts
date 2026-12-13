@@ -1,3 +1,4 @@
+import type { Background } from './model';
 import type { Page, Stroke } from './model.js';
 import type { Op } from './ops.js';
 
@@ -12,8 +13,10 @@ export interface Pad {
   /** the paper shown */
   readonly sheet: Sheet;
   /** reads the ink colors again (a host's own theme switch; the system's light/dark is followed already) */
-  /** the material's height in page units (0 without one, or before it is laid out) */
-  readonly materialH: number;
+  /** the first page's picture, or null */
+  readonly background: Background | null;
+  /** the first page's picture under the ink (a change, synced; null removes it); the page grows to leave `room` */
+  setBackground(bg: Background | null): void;
   restyle(): void;
   onChange(fn: (e: { remote: boolean }) => void): () => void;
   /**
@@ -23,7 +26,7 @@ export interface Pad {
   onDraft(fn: (d: Draft) => void): () => void;
   setPages(pages: Page[]): void;
   applyRemote(ops: Op[]): void;
-  /** material: true draws the material under the ink on the first page too (ink alone where the browser can't) */
+  /** material: true draws each page's picture under the ink too */
   images(opts?: { max?: number; material?: boolean }): Promise<{ blobs: Blob[]; dropped: number }>;
   svg(): string;
   setFull(on: boolean): void;
@@ -59,16 +62,8 @@ export interface PadOptions {
    * the header as a slim line at the toolbar's start (a tap opens the whole of it) and Done at its end.
    */
   chrome?: 'full' | 'compact';
-  /**
-   * Printed at the top of the first page, under the ink: laid out `materialWidth` CSS px wide (default 640) and
-   * scaled with the page. Not part of the document: never erased, not in images() or svg(). The first page grows to
-   * leave `materialRoom` units (default 480) under it.
-   */
-  material?: string | Node | null;
-  materialWidth?: number;
-  /** the share of the page's width the material takes (0.2–1, default 1), from the left edge */
-  materialSize?: number;
-  materialRoom?: number;
+  /** units left to write under a page's picture (default 480) */
+  room?: number;
   /**
    * A stroke held still at its end becomes the shape it was drawn as: a line, circle, ellipse, rectangle, triangle or
    * four-sided figure (shapes.js), following the pen until it lifts; one undo brings back the stroke as drawn.
@@ -144,8 +139,6 @@ export function penSeen(prefsKey?: string): boolean;
 /** The pen's (hl: the highlighter's) size in a prefs record. */
 export function widthOf(prefs: PadPrefs | null | undefined, hl: boolean): number;
 /** A screen point (client px) in page units, from where the page's canvas shows (`rect`) and its height in units. */
-/** A material `px` CSS px tall at `materialWidth` px wide, in page units. */
-export function materialUnits(px: number, materialWidth?: number, size?: number): number;
-/** The first page's least height under a material `units` tall. */
+/** A page's least height under a picture `units` tall. */
 export function roomFor(units: number, room?: number): number;
 export function toUnits(x: number, y: number, rect: { left: number; top: number; width: number; height: number }, h: number): [number, number];

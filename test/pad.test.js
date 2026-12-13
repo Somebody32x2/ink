@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SIZES, HL_SIZES } from '../src/model.js';
-import { widthOf, toUnits, SIZE_RANGE, materialUnits, roomFor } from '../src/pad.js';
+import { widthOf, toUnits, SIZE_RANGE, roomFor } from '../src/pad.js';
 import { WIDTH, MAX_H } from '../src/model.js';
 
 test('sizes come from the slider prefs; older prefs with a 3-step index keep their sizes', () => {
@@ -66,13 +66,7 @@ test('mid-pinch the canvas shows scaled by a transform: its box still maps exact
   assert.ok(Math.abs(x - 640) < 1e-9 && Math.abs(y - 410) < 1e-9);
 });
 
-test('material: its height in page units scales with its layout width; the first page leaves room under it', () => {
-  assert.equal(materialUnits(320, 640), WIDTH / 2);
-  assert.equal(materialUnits(321, 640), Math.ceil((321 * WIDTH) / 640));
-  assert.equal(materialUnits(0), 0);
-  assert.equal(materialUnits(320, 640, 0.5), WIDTH / 4, 'shown at half the page: half as tall in units');
-  assert.equal(materialUnits(-5), 0);
-  // on the 40-unit ruling, with the room below
+test('a page under a picture leaves room to write under it, on the ruling', () => {
   assert.equal(roomFor(500, 480), 1000);
   assert.equal(roomFor(501, 480), 1000);
   assert.equal(roomFor(521, 480), 1040);

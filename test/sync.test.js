@@ -309,3 +309,33 @@ test('a stroke cut short by the eraser (kept, then erased by the same pen) and a
   assert.equal(strokesOn(laptop), 'next');
   close();
 });
+
+test('a page picture set on the laptop reaches the tablet as the same image, and ink keeps its place on it', async () => {
+  const srv = server();
+  const laptop = fakePad();
+  const tablet = fakePad();
+  const a = liveLink(laptop, { url: 'http://x/doc', fetch: srv.fetch });
+  const b = liveLink(tablet, { url: 'http://x/doc', fetch: srv.fetch });
+  await Promise.all([a.ready, b.ready]);
+  const bg = { src: 'data:image/webp;base64,UklGRiQAAABXRUJQ', w: 620, h: 455 };
+  laptop.pages[0].bg = bg;
+  laptop.pages[0].h = 960;
+  laptop.applyLocal();
+  await tick(150);
+  assert.deepEqual(tablet.pages[0].bg, bg, 'the tablet draws the laptop\'s picture, byte for byte');
+  assert.equal(tablet.pages[0].h, 960);
+  assert.deepEqual(srv.doc.pages[0].bg, bg, 'the server keeps it with the document');
+  // a stroke on the tablet over the picture lands at the same units on the laptop
+  tablet.pages[0].strokes.push(stroke('t', 300));
+  tablet.applyLocal();
+  await tick(150);
+  assert.deepEqual(laptop.pages[0].strokes[0].p, tablet.pages[0].strokes[0].p);
+  // a device that opens the document later gets the picture with it
+  const later = fakePad();
+  const c = liveLink(later, { url: 'http://x/doc', fetch: srv.fetch });
+  await c.ready;
+  assert.deepEqual(later.pages[0].bg, bg);
+  a.close();
+  b.close();
+  c.close();
+});

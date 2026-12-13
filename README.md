@@ -9,6 +9,7 @@ can serve them as they are and a bundled app (an Obsidian plugin, say) can impor
 | `src/model.js` | The model and the file format: parse / stringify, hit-testing, lasso, transforms, drawing on a canvas, PNG tiling plans, SVG |
 | `src/ops.js` | Changes as operations (`diff`, `apply`): what devices send each other |
 | `src/pad.js` | The pad: pages, a toolbar and a full screen with every tool |
+| `src/material.js` | `renderMaterial`: HTML (a problem, its figure, its code) rendered once into a page's picture |
 | `src/shapes.js` | Shape recognition: what a stroke held still at its end becomes |
 | `src/styles.js` | The pad's CSS (`injectStyles()`), themed through custom properties |
 | `src/sync.js` | Live sync of a pad with a server document, with an offline cache |
@@ -64,19 +65,19 @@ pad.onChange(() => save(stringify(pad.pages)));
   units: letters). Without the hold nothing changes. A shape is an ordinary stroke (its outline as points), so files,
   sync, the eraser, the lasso and export treat it like any other; one undo brings back the stroke as drawn, the next
   removes it. `shapes: false` keeps only the straight line, made from any stroke held still.
-- **Material:** `material` (an HTML string or a Node) is printed at the top of the first page, under the ink: the
-  problem, its figure, its options, to write next to. It is laid out `materialWidth` CSS px wide (640 by default), shown at
-  `materialSize` of the page's width (1 by default; less leaves room to write beside it) and scaled with the page like the ink, so writing beside it lines up on a laptop and a tablet and at every zoom. It is
-  not part of the document: the pen and the eraser never touch it, and `svg()` and `images()` leave it out (unless
-  you pass `images({ material: true })`). The first
-  page grows to leave `materialRoom` units (480) under it; that height is a change like any other, so it syncs.
-  Its text uses `--ink-emph` on `--ink-surface`, so it follows the theme.
+- **A page's picture:** `pad.setBackground({ src, w, h })` puts a picture at the first page's top left, under the
+  ink: the problem being worked on, to write next to and over. It is part of the document (the page's `bg`), so every
+  device shows the same pixels at the same units and ink drawn on one lines up with it on all of them. Make it once
+  with `renderMaterial(html, { width, units })` (`src/material.js`): the HTML is laid out off screen, its styles
+  inlined, the fonts in use embedded, and it is drawn through an SVG `foreignObject` onto a canvas (a WebP data URL,
+  2× by default). The page grows to leave `room` units (480) under it. The pen and the eraser never touch it; a dark
+  theme shows it through `--ink-bg-filter` (inverted by default) while the picture itself stays dark on white.
+  `pad.background` reads it; `clear()` keeps it.
 - **Export:** `pad.images({ max })` gives PNGs on white, cropped to the ink, with tall pages cut between lines of
-  writing (sized for vision models). With `material: true`, the first page's images also show the material under the
-  ink, where it sits on the page, and the crop includes it. That's for a reader who needs the question the writing
-  answers (circled options, arrows to a figure). It is drawn from a copy with its styles inlined, in an SVG
-  `foreignObject`. A dark theme's material is inverted onto the white. Pictures the page can't read, and web fonts,
-  stay out. If the browser won't export it at all, you get ink alone. `pad.svg()` gives SVG.
+  writing (sized for vision models). With `material: true`, each page's picture is drawn under the ink too, where it
+  sits on the page, and the crop includes it: the reader sees the question the writing answers, exactly as the writer
+  saw it. If the browser won't export a picture (an http picture from another origin), you get ink alone.
+  `pad.svg()` gives SVG.
 - **Drafts:** `pad.onDraft(fn)` hears of the stroke being drawn, about every 120 ms: `{ page, stroke }` with the id
   the finished stroke will have, or `{ cancel: id }` when a stroke is abandoned after drafts of it (the palm, say).
   The finished stroke comes through `onChange` as every edit does. Live sync uses it.
@@ -112,7 +113,7 @@ two reports of the button held counts as the same press). Both are pure, so a ho
 
 ```json
 {"ink":1,"width":1000,"pages":[
-{"id":"p1","h":720,"strokes":[
+{"id":"p1","h":960,"bg":{"src":"data:image/webp;base64,…","w":620,"h":455},"strokes":[
 {"id":"x81c0d","c":0,"w":2.6,"p":[1000,2000,50,1012,2003,55]},
 {"id":"k2m9aa","c":4,"w":16,"k":1,"p":[900,2400,50,3200,2410,50]}]}]}
 ```
@@ -130,6 +131,8 @@ two reports of the button held counts as the same press). Both are pure, so a ho
   | 4 | yellow | |
 
   Views resolve `--ink-c0` … `--ink-c4`; exported images use fixed print colors.
+- `bg` (optional) is the page's picture: a `data:` URL (an image) shown at the page's top left, `w` × `h` units,
+  under the ink.
 - `w` is the pen size in units. The width at a point is `w × (0.4 + 0.9 × pressure)`.
 - `k: 1` marks a highlighter stroke: constant width `w`, translucent, drawn under the ink.
 - Ids are short random strings, unique within a document. The first page of a new document is `"p1"`, so devices
@@ -165,6 +168,7 @@ Operations address strokes and pages by id, so two devices drawing at once don't
 { t: 'add', page, strokes }         // appended (an id already there is replaced)
 { t: 'set', strokes }               // replaced in place
 { t: 'del', ids }
+{ t: 'bg', page, bg }                // the page's picture ({ src, w, h }, or null to remove it)
 ```
 
 ## Theming
@@ -181,6 +185,7 @@ ancestor don't reach the pad.
 | `--ink-line`, `--ink-line-strong` | borders and rulings |
 | `--ink-accent`, `--ink-accent-bg` | the selected tool, the lasso |
 | `--ink-c0` … `--ink-c4` | the palette |
+| `--ink-bg-filter` | a CSS filter on a page's picture (the dark theme inverts it) |
 
 `--ink-radius`, `--ink-shadow`, `--ink-font` and `--ink-mono` set the shape and the fonts.
 

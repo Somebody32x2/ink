@@ -18,6 +18,7 @@ export const css = `
 }
 @media (prefers-color-scheme: dark) {
   :where(.ink) {
+    --ink-bg-filter: invert(0.9) hue-rotate(180deg);
     --ink-bg: #0c0c0b; --ink-surface: #141413; --ink-fg: #d9d8d4; --ink-emph: #f3f2ee; --ink-muted: #8e8c87;
     --ink-faint: #5f5e5a; --ink-line: #262624; --ink-line-strong: #34332f; --ink-accent: #7cc0ef; --ink-accent-bg: #10283a;
     --ink-c0: #ecebe7; --ink-c1: #7cc0ef; --ink-c2: #f08a85; --ink-c3: #8fcf94; --ink-c4: #f0c04a;
@@ -114,15 +115,10 @@ export const css = `
 .ink[data-tool='eraser'] .ink-page { cursor: cell; }
 .ink[data-tool='lasso'] .ink-page { cursor: default; }
 .ink-ink, .ink-live { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
-/* the material printed on the first page (pad.js \`material\`): under the ink, scaled with the page, never hit */
-.ink-material {
-  position: absolute; left: 0; top: 0; box-sizing: border-box; padding: 28px 32px 22px; transform-origin: 0 0;
-  background: var(--ink-surface); border-bottom: 1px dashed var(--ink-line-strong); color: var(--ink-emph);
-  font: 15px/1.5 var(--ink-font); overflow-wrap: anywhere; pointer-events: none; user-select: none; -webkit-user-select: none;
-}
-.ink-material.is-part { border-right: 1px dashed var(--ink-line-strong); border-bottom-right-radius: 12px; }
-.ink-material > :first-child { margin-top: 0; }
-.ink-material > :last-child { margin-bottom: 0; }
+/* a page's picture (pad.js setBackground): the same image on every device, at its units, under the ink; a dark theme
+   shows it through --ink-bg-filter (the image itself stays as rendered, dark on white, for exports) */
+.ink-bg { position: absolute; left: 0; top: 0; display: block; max-width: none; pointer-events: none; user-select: none; -webkit-user-select: none; filter: var(--ink-bg-filter, none); }
+.ink-bg[hidden] { display: none; }
 .ink-tag { position: absolute; right: 10px; bottom: 6px; font: 11px var(--ink-mono); color: var(--ink-faint); pointer-events: none; }
 .ink-btn.ink-remove { position: absolute; top: 6px; right: 6px; min-width: 36px; min-height: 36px; background: var(--ink-surface); }
 .ink-add { justify-self: start; }

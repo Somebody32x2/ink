@@ -24,15 +24,24 @@ export interface FileStroke {
   k?: 1;
 }
 
+/** A page's picture at its top left, under the ink: w × h units; src a data: URL. */
+export interface Background {
+  src: string;
+  w: number;
+  h: number;
+}
+
 export interface Page {
   id: string;
   h: number;
   strokes: Stroke[];
+  bg?: Background;
 }
 
 export interface FilePage {
   id: string;
   h: number;
+  bg?: Background;
   strokes: FileStroke[];
 }
 
@@ -63,6 +72,8 @@ export const PALETTE: PaletteEntry[];
 export function uid(): string;
 export function blankPage(h?: number, id?: string): Page;
 export function parse(input: string | object | null | undefined): Page[];
+/** A page's picture as read from a file or an operation (null: none or malformed). */
+export function readBg(raw: unknown): Background | null;
 export function readStroke(s: FileStroke): Stroke;
 export function writeStroke(s: Stroke): FileStroke;
 export function toJSON(pages: Page[]): FileDoc;

@@ -7,9 +7,10 @@
  *   { t: 'add', page, strokes: [stroke] }    appended to the page (a stroke whose id is there already is replaced)
  *   { t: 'set', strokes: [stroke] }          replaced in place, by id (one not there is dropped)
  *   { t: 'del', ids: [id] }                  removed wherever they are
+ *   { t: 'bg', page, bg }                    the page's picture (model.js bg; null removes it)
  *   strokes in the file's form (model.js writeStroke: integer points)
  *
- *   snapshot(pages) → snap        what diff compares against: page ids and heights, and each stroke's identity
+ *   snapshot(pages) → snap        what diff compares against: page ids, heights and pictures, and each stroke's identity
  *                                 (its point array, color and width: an edit replaces the array)
  *   diff(snap, pages) → ops       what changed since the snapshot, in an order apply() can follow
  *   apply(pages, ops, { read }) → pages   the pages with the operations done (the array and page objects are
@@ -17,18 +18,24 @@
  *                                 stroke into the caller's form: model.js readStroke (default) for a view, identity
  *                                 for a server keeping the file form.
  */
-import { readStroke, writeStroke } from './model.js';
+import { readStroke, writeStroke, readBg } from './model.js';
+
+const bgKey = (bg) => (bg ? `${bg.w}|${bg.h}|${bg.src}` : '');
 
 export function snapshot(pages) {
   const strokes = new Map();
   for (const pg of pages) for (const s of pg.strokes) strokes.set(s.id, { page: pg.id, p: s.p, c: s.c, w: s.w });
-  return { pages: pages.map((pg) => ({ id: pg.id, h: pg.h })), strokes };
+  return { pages: pages.map((pg) => ({ id: pg.id, h: pg.h })), strokes, bgs: new Map(pages.map((pg) => [pg.id, bgKey(pg.bg)])) };
 }
 
 export function diff(snap, pages) {
   const ops = [];
   const same = snap.pages.length === pages.length && snap.pages.every((pg, i) => pg.id === pages[i].id && pg.h === pages[i].h);
   if (!same) ops.push({ t: 'pages', pages: pages.map((pg) => ({ id: pg.id, h: pg.h })) });
+  for (const pg of pages) {
+    const key = bgKey(pg.bg);
+    if (key !== (snap.bgs?.get(pg.id) ?? '')) ops.push({ t: 'bg', page: pg.id, bg: pg.bg ?? null });
+  }
   const seen = new Set();
   const set = [];
   const adds = new Map();
@@ -59,6 +66,12 @@ export function apply(pages, ops, { read = readStroke } = {}) {
         return pg;
       });
       pages.splice(0, pages.length, ...next);
+    } else if (op.t === 'bg') {
+      const pg = pages.find((x) => x.id === op.page);
+      if (!pg) continue;
+      const bg = readBg(op.bg);
+      if (bg) pg.bg = bg;
+      else delete pg.bg;
     } else if (op.t === 'del' && Array.isArray(op.ids)) {
       const ids = new Set(op.ids);
       for (const pg of pages) pg.strokes = pg.strokes.filter((s) => !ids.has(s.id));
