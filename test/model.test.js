@@ -95,6 +95,14 @@ test('a band with no free place to cut is cut straight at the limit', () => {
   assert.deepEqual(cutBands(boxes, 0, 1000, 400), [[0, 400], [400, 800], [800, 1000]]);
 });
 
+test('a cut that leaves only the margin under the last line makes no strip of an image', () => {
+  // writing (or a material) down to 1100, the crop's margin to 1128, tiles of at most 1120: one cut at 1101, then
+  // nothing but margin below it
+  assert.deepEqual(cutBands([[0, 0, 600, 1100]], 0, 1128, 1120), [[0, 1101]]);
+  // a line under the cut keeps its band
+  assert.deepEqual(cutBands([[0, 0, 600, 1100], [0, 1110, 600, 1125]], 0, 1140, 1120), [[0, 1101], [1101, 1140]]);
+});
+
 test('the lasso takes strokes mostly inside it, not ones it only clips', () => {
   const a = line(100, 100, 300);
   const b = line(400, 100, 300);

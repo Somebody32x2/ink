@@ -335,7 +335,8 @@ export function cutBands(boxes, y0, y1, maxH) {
     bands.push([top, cut]);
     top = cut;
   }
-  bands.push([top, y1]);
+  // after a cut, a last band with nothing in it (only the margin under the last line) isn't worth an image
+  if (!bands.length || boxes.some((b) => b[3] > top && b[1] < y1)) bands.push([top, y1]);
   return bands;
 }
 

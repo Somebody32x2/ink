@@ -1398,6 +1398,21 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     changed();
   }
 
+  /** A canvas whose corner is opaque and light: a figure on white of its own. */
+  function lightCanvas(c) {
+    if (!(c instanceof HTMLCanvasElement) || !c.width || !c.height) return false;
+    try {
+      const probe = document.createElement('canvas');
+      probe.width = probe.height = 1;
+      const g = probe.getContext('2d');
+      g.drawImage(c, 0, 0, Math.min(4, c.width), Math.min(4, c.height), 0, 0, 1, 1);
+      const [r, gr, b, a] = g.getImageData(0, 0, 1, 1).data;
+      return a > 128 && (0.2126 * r + 0.7152 * gr + 0.0722 * b) / 255 > 0.6;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * The material as a picture for images({ material }): a copy of it with every computed style written inline, in an
    * SVG foreignObject. { img, w, h (units on the page), invert (light text: a dark theme, so it is inverted onto the
@@ -1406,13 +1421,31 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   async function materialPicture() {
     if (!matNode || !matNode.offsetHeight) return null;
     try {
+      const lum = (color) => {
+        const [r = 0, g = 0, b = 0, a = 1] = color.match(/[\d.]+/g)?.map(Number) ?? [];
+        return { l: (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255, a };
+      };
+      // light text is a dark theme: the whole picture is inverted onto the white export, so what is light already
+      // (a picture, a figure on white) is inverted here first, and comes out as it is
+      const invert = lum(getComputedStyle(matNode).color).l > 0.5;
+      const UNTURNED = 'filter:invert(1) hue-rotate(180deg);';
       const copy = matNode.cloneNode(true);
       const from = [matNode, ...matNode.querySelectorAll('*')];
       const to = [copy, ...copy.querySelectorAll('*')];
+      const turned = new Set(); // elements inverted back (their insides with them)
       from.forEach((src, i) => {
         const cs = getComputedStyle(src);
         let text = '';
         for (const p of cs) text += `${p}:${cs.getPropertyValue(p)};`;
+        if (invert && i > 0 && !turned.has(src.parentElement)) {
+          const bg = lum(cs.backgroundColor);
+          // pictures keep their colors; drawings in the theme's colors (inline SVG, a canvas on nothing) turn with the text
+          if (/^(IMG|VIDEO|PICTURE)$/.test(src.tagName) || cs.backgroundImage !== 'none' || (bg.a > 0.5 && bg.l > 0.6) || lightCanvas(src)) {
+            text += UNTURNED;
+            turned.add(src);
+          }
+        }
+        if (turned.has(src.parentElement)) turned.add(src);
         to[i].setAttribute('style', text);
         // what an SVG image can't load or draw: pictures become data URLs (when the page may read them)
         try {
@@ -1440,8 +1473,6 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       const img = new Image();
       img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
       await img.decode();
-      const rgb = getComputedStyle(matNode).color.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0];
-      const invert = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] > 128;
       const k = (WIDTH * matShare) / pxW;
       return { img, w: pxW * k, h: pxH * k, invert };
     } catch {
