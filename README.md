@@ -9,6 +9,7 @@ can serve them as they are and a bundled app (an Obsidian plugin, say) can impor
 | `src/model.js` | The model and the file format: parse / stringify, hit-testing, lasso, transforms, drawing on a canvas, PNG tiling plans, SVG |
 | `src/ops.js` | Changes as operations (`diff`, `apply`): what devices send each other |
 | `src/pad.js` | The pad: pages, a toolbar and a full screen with every tool |
+| `src/shapes.js` | Shape recognition: what a stroke held still at its end becomes |
 | `src/styles.js` | The pad's CSS (`injectStyles()`), themed through custom properties |
 | `src/sync.js` | Live sync of a pad with a server document, with an offline cache |
 
@@ -51,9 +52,17 @@ pad.onChange(() => save(stringify(pad.pages)));
   On narrower screens the zoom − / + buttons go first (pinch, Ctrl + wheel and the keys still zoom), then the
   header line moves above the tools. The default, `'full'`, keeps the header row; in place both look the same.
 - **Everywhere:**
-  - a stroke that ends with the pen held still snaps to a straight line;
+  - a stroke that ends with the pen held still (about half a second) becomes the shape it was drawn as (below);
   - a page grows as the writing nears its bottom;
   - undo and redo cover everything done on this device.
+- **Shapes:** hold the pen still at the end of a stroke and it snaps to a straight line, a circle, an ellipse, a
+  rectangle, a triangle or another four-sided figure, with a tick of the vibrator and a short glow (not fading with
+  reduced motion). Until the pen lifts the shape follows it: a line's end stays under the pen, a closed shape turns
+  and grows or shrinks about its center (a rectangle or ellipse keeps square to the page within a few degrees). A
+  stroke that is none of these (a scribble, a spiral, an arc, a heart) stays as drawn, and so do small loops (under 40
+  units: letters). Without the hold nothing changes. A shape is an ordinary stroke (its outline as points), so files,
+  sync, the eraser, the lasso and export treat it like any other; one undo brings back the stroke as drawn, the next
+  removes it. `shapes: false` keeps only the straight line, made from any stroke held still.
 - **Material:** `material` (an HTML string or a Node) is printed at the top of the first page, under the ink: the
   problem, its figure, its options, to write next to. It is laid out `materialWidth` CSS px wide (640 by default), shown at
   `materialSize` of the page's width (1 by default; less leaves room to write beside it) and scaled with the page like the ink, so writing beside it lines up on a laptop and a tablet and at every zoom. It is
@@ -151,5 +160,9 @@ ancestor don't reach the pad.
 
 ## Tests
 
-`npm test` (Node 20+): the model, the file format, operations, the pad's sizes and screen-to-page mapping, and live
+`npm test` (Node 20+): the model, the file format, operations, the pad's sizes and screen-to-page mapping, shape
+recognition (circles, ellipses, lines, polygons, strokes that must stay as drawn, the hold on a fake clock), and live
 sync between two devices against an in-memory server, drafts and offline included.
+
+`demo/index.html` is a pad on a page to try things by hand: serve the repo's root with any static server and open
+`/demo/`.

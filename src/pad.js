@@ -26,6 +26,8 @@
  *         the toolbar row; 'compact' keeps one row for the most paper: the header as one slim line at the start of
  *         the toolbar (cut short; a tap or Enter on it opens the whole header in a panel below, a tap outside or
  *         Escape closes it) and Done at its end. In place both are the same.
+ *       shapes: a stroke held still at its end becomes the shape it was drawn as (default true; shapes.js); false
+ *         keeps only the straight line, made from any stroke held still (the snap before shapes)
  *   pad.node              toolbar + pages + 'Add a page' (inject the styles once with injectStyles(), styles.js)
  *   pad.pages             the live pages (read; change them only through the pad)
  *   pad.hasInk            any stroke on any page
@@ -58,9 +60,13 @@
  * The size and paper buttons open a small popover next to them; a tap outside, Escape or a choice closes it.
  * Anywhere: a stylus always draws; its side button (or eraser end, or the right mouse button) erases while held.
  * A finger draws until a stylus has been seen on the device, then it scrolls (the hand button switches it); while
- * the stylus is near, touches are the palm and are ignored. Pause at the end of a stroke and it snaps to a straight
- * line, which follows the pen until it lifts. Undo / redo (Ctrl+Z, Ctrl+Shift+Z) cover every change made here. A
- * page grows as the writing nears its bottom. Keys in full screen: P pen, H highlighter, E eraser, L lasso.
+ * the stylus is near, touches are the palm and are ignored. Hold the pen still at the end of a stroke (HOLD_MS) and
+ * it snaps to the shape it was drawn as: a straight line, a circle, an ellipse, a rectangle, a triangle or another
+ * four-sided figure (shapes.js; a stroke that is none of them stays as drawn), with a tick of the vibrator and a
+ * short glow (no fading with reduced motion); the shape follows the pen, turned and scaled, until it lifts. It is a
+ * stroke like any other; one undo brings back the stroke as drawn, the next removes it. Undo / redo (Ctrl+Z,
+ * Ctrl+Shift+Z) cover every change made here. A page grows as the writing nears its bottom. Keys in full screen:
+ * P pen, H highlighter, E eraser, L lasso.
  *
  * Android WebView note: it drops the stylus side button from touches, and with the button held the pen reads the
  * same touching or hovering. A host app can rewrite such touches to TOOL_TYPE_ERASER, which arrives here as the
@@ -75,6 +81,7 @@ import {
   traceStroke, imagePlan, unionBox, inLasso, moved, byLayer, printColor, toSVG, widthAt,
 } from './model.js';
 import { apply as applyOps } from './ops.js';
+import { recognize, follow, strokePoints, holdWatch } from './shapes.js';
 
 // ---------------------------------------------------------------- DOM helpers
 
@@ -135,8 +142,7 @@ const PALM_MS = 700; // touches this soon after the stylus was near are the palm
 const ERASER_PX = 12; // the eraser's radius on screen
 const GROW_AT = 150; // a stroke ending this close to the bottom grows the page
 const MAX_PX = 8e6; // canvas pixels per page (huge pages and zooms draw at a lower density)
-const HOLD_MS = 550; // a pen held still this long at the end of a stroke straightens it
-const HOLD_PX = 5;
+const CUE_MS = 260; // the glow of a stroke snapping to a shape
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 4;
 const SEL_PAD = 10; // units around a selection
@@ -191,7 +197,7 @@ export function penSeen(prefsKey = 'ink.prefs') {
   }
 }
 
-export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null, buttonToggles = false, chrome = 'full', material = null, materialWidth = 640, materialSize = 1, materialRoom = 480 } = {}) {
+export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null, buttonToggles = false, chrome = 'full', material = null, materialWidth = 640, materialSize = 1, materialRoom = 480, shapes = true } = {}) {
   const compact = chrome === 'compact';
   const readPrefs = () => {
     try {
@@ -924,9 +930,11 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       const hl = tool === 'hl';
       // its id is final: drafts (onDraft) and the finished stroke are the same stroke to other devices
       const stroke = { id: uid(), c: colorIndex(), w: widthOf(prefs, hl), p: [], ...(hl ? { k: 1 } : {}) };
-      active = { ...base, kind: 'ink', stroke, predicted: [], pressure: pressureOf(e), line: false, holdAt: [e.clientX, e.clientY], holdTimer: 0 };
-      addPoint(stroke, x, y, active.pressure);
-      armHold();
+      const a = { ...base, kind: 'ink', stroke, predicted: [], pressure: pressureOf(e), shape: null };
+      a.hold = holdWatch({ onHold: () => snap(a) });
+      a.hold.move(e.clientX, e.clientY);
+      active = a;
+      addPoint(stroke, x, y, a.pressure);
     }
     prepLive(v);
     schedule();
@@ -940,27 +948,25 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     }
   }
 
-  /** Straight-line snap: the pen held still for HOLD_MS at the end of a stroke. */
-  function armHold() {
-    const a = active;
-    clearTimeout(a.holdTimer);
-    a.holdTimer = setTimeout(() => {
-      if (active !== a || a.line || a.kind !== 'ink') return;
-      const p = a.stroke.p;
-      const [x0, y0] = [p[0], p[1]];
-      const [x1, y1] = a.at;
-      if (Math.hypot(x1 - x0, y1 - y0) < 24) return; // a dot or a tiny mark: leave it
-      let sum = 0;
-      for (let i = 2; i < p.length; i += 3) sum += p[i];
-      const pr = Math.round((sum / (p.length / 3)) * 100) / 100;
-      a.stroke.p = [x0, y0, pr, x1, y1, pr];
-      a.stroke.box = null;
-      a.line = true;
-      a.predicted = [];
-      haptic(10);
-      draftSoon();
-      schedule();
-    }, HOLD_MS);
+  /** The pen held still at the end of a stroke: the stroke becomes its shape, if it is one (shapes.js). */
+  function snap(a) {
+    if (active !== a || a.shape) return;
+    const shape = recognize(a.stroke.p, { shapes });
+    if (!shape) return;
+    const p = a.stroke.p;
+    let sum = 0;
+    for (let i = 2; i < p.length; i += 3) sum += p[i];
+    a.shapePr = Math.round((sum / (p.length / 3)) * 100) / 100;
+    a.freehand = snapshot(a.stroke);
+    a.shape = shape;
+    a.anchor = a.at; // from here the shape turns and scales so that this point stays under the pen
+    a.stroke.p = strokePoints(shape.xy, a.shapePr);
+    a.stroke.box = null;
+    a.predicted = [];
+    a.cue = { at: performance.now(), still: matchMedia('(prefers-reduced-motion: reduce)').matches };
+    haptic(10);
+    draftSoon();
+    schedule();
   }
 
   // ---- drafts: the stroke being drawn, for other devices (onDraft) ----
@@ -992,24 +998,17 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       else if (a.kind === 'lasso') {
         const last = a.poly[a.poly.length - 1];
         if (Math.hypot(x - last[0], y - last[1]) * scale > 3) a.poly.push([x, y]);
-      } else if (a.kind === 'ink') {
-        if (a.line) {
-          const p = a.stroke.p;
-          p[3] = Math.round(x * 10) / 10;
-          p[4] = Math.round(y * 10) / 10;
-          a.stroke.box = null;
-        } else {
-          // a light low-pass on pressure: the line swells and thins smoothly
-          a.pressure += (pressureOf(ev) - a.pressure) * 0.6;
-          addPoint(a.stroke, x, y, a.pressure);
-        }
+      } else if (a.kind === 'ink' && !a.shape) {
+        // a light low-pass on pressure: the line swells and thins smoothly
+        a.pressure += (pressureOf(ev) - a.pressure) * 0.6;
+        addPoint(a.stroke, x, y, a.pressure);
       }
     }
-    if (a.kind === 'ink' && !a.line) {
-      if (Math.hypot(e.clientX - a.holdAt[0], e.clientY - a.holdAt[1]) > HOLD_PX) {
-        a.holdAt = [e.clientX, e.clientY];
-        armHold();
-      }
+    if (a.kind === 'ink' && a.shape) {
+      a.stroke.p = strokePoints(follow(a.shape, a.anchor, a.at).xy, a.shapePr);
+      a.stroke.box = null;
+    } else if (a.kind === 'ink') {
+      a.hold.move(e.clientX, e.clientY);
       const predicted = (typeof e.getPredictedEvents === 'function' && e.getPredictedEvents()) || [];
       a.predicted = predicted.slice(0, 3).map((ev) => unitsAt(ev, a.view, rect));
     }
@@ -1087,7 +1086,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     const a = active;
     if (!a) return;
     active = null;
-    clearTimeout(a.holdTimer);
+    a.hold?.stop();
     if (a.kind === 'ink') endDraft(a, false);
     // put back anything erased by the abandoned gesture
     if (a.kind === 'erase') for (const [i, s] of a.erased.reverse()) a.page.strokes.splice(i, 0, s);
@@ -1121,7 +1120,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     const a = active;
     active = null;
     if (!a) return;
-    clearTimeout(a.holdTimer);
+    a.hold?.stop();
     if (a.kind === 'erase') {
       if (a.erased.length) record({ t: 'erase', page: a.page, items: a.erased });
     } else if (a.kind === 'ink') {
@@ -1134,7 +1133,11 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
         a.page.strokes.push(a.stroke);
         if (a.stroke.k === 1) dirty.add(a.page); // under the ink: redraw the page
         else drawStrokeOn(a.page, a.stroke);
-        record({ t: 'add', page: a.page, strokes: [a.stroke] });
+        if (a.freehand) {
+          // a shape is two steps: drawn, then snapped; one undo brings back the stroke as drawn, the next removes it
+          undos.push({ t: 'add', page: a.page, strokes: [a.stroke] });
+          record({ t: 'edit', page: a.page, items: [{ stroke: a.stroke, before: a.freehand, after: snapshot(a.stroke) }] });
+        } else record({ t: 'add', page: a.page, strokes: [a.stroke] });
         growFor(a.page, strokeBox(a.stroke)[3]);
       }
     } else if (a.kind === 'lasso') {
@@ -1208,9 +1211,22 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       for (const stroke of byLayer(sel.strokes)) traceStroke(liveG, { ...stroke, ...moved(stroke, t) }, { scale: s, color: colorOf(stroke.c) });
     } else {
       const color = colorOf(a.stroke.c);
+      if (a.cue) {
+        // the snap's glow: a wider line in the accent under the shape, fading (held, with reduced motion)
+        const t = (performance.now() - a.cue.at) / CUE_MS;
+        if (t < 1) {
+          // 8 px wider than the line (the glow is drawn as ink: its width is w × the pressure's share, widthAt)
+          const k = widthAt(1, a.shapePr);
+          const line = a.stroke.k === 1 ? a.stroke.w : a.stroke.w * k;
+          liveG.globalAlpha = 0.3 * (a.cue.still ? 1 : 1 - t);
+          traceStroke(liveG, { p: a.stroke.p, w: (line + 8 / scale) / k }, { scale: s, color: accent });
+          liveG.globalAlpha = 1;
+          schedule();
+        } else a.cue = null;
+      }
       traceStroke(liveG, a.stroke, { scale: s, color });
       const p = a.stroke.p;
-      if (a.predicted.length && p.length && !a.line) {
+      if (a.predicted.length && p.length && !a.shape) {
         const tail = { w: a.stroke.w, k: a.stroke.k, p: [p[p.length - 3], p[p.length - 2], p[p.length - 1]] };
         for (const [x, y] of a.predicted) tail.p.push(x, y, p[p.length - 1]);
         traceStroke(liveG, tail, { scale: s, color });
@@ -1221,7 +1237,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   // ---- history ----
   function record(op) {
     undos.push(op);
-    if (undos.length > 300) undos.shift();
+    while (undos.length > 300) undos.shift();
     redos.length = 0;
     changed();
   }
@@ -1554,7 +1570,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       stopFling();
       clearTimeout(nearTimer);
       clearTimeout(draftTimer);
-      if (active) clearTimeout(active.holdTimer);
+      active?.hold?.stop();
       watcher.disconnect();
       scheme.removeEventListener('change', onScheme);
       document.removeEventListener('contextmenu', onContextMenu, true);

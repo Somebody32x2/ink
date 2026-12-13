@@ -20,6 +20,10 @@
       "types": "./src/sync.d.ts",
       "default": "./src/sync.js"
     },
+    "./shapes.js": {
+      "types": "./src/shapes.d.ts",
+      "default": "./src/shapes.js"
+    },
     "./styles.js": {
       "types": "./src/styles.d.ts",
       "default": "./src/styles.js"

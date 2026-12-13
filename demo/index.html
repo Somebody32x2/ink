@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ink demo</title>
+<style>
+  body { margin: 0; padding: 16px; font: 15px/1.5 system-ui, sans-serif; }
+  .ink { max-width: 900px; margin: 0 auto; }
+</style>
+</head>
+<body>
+<script type="module">
+  // Serve the repo's root over any static server and open /demo/. The pad saves nothing; the console has `pad`.
+  import { createPad } from '../src/pad.js';
+  import { injectStyles } from '../src/styles.js';
+
+  injectStyles();
+  const pad = createPad({ label: 'Demo paper', header: '<b>Demo.</b> Draw a circle, a box or a line and hold the pen still at the end.', prefsKey: 'ink.demo' });
+  document.body.append(pad.node);
+  window.pad = pad;
+</script>
+</body>
+</html>

@@ -62,6 +62,12 @@ export interface PadOptions {
   /** the share of the page's width the material takes (0.2–1, default 1), from the left edge */
   materialSize?: number;
   materialRoom?: number;
+  /**
+   * A stroke held still at its end becomes the shape it was drawn as: a line, circle, ellipse, rectangle, triangle or
+   * four-sided figure (shapes.js), following the pen until it lifts; one undo brings back the stroke as drawn.
+   * Default true; false keeps only the straight line, from any stroke held still.
+   */
+  shapes?: boolean;
 }
 
 export type Sheet = 'grid' | 'lines' | 'dots' | 'plain';
