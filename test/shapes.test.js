@@ -1,8 +1,10 @@
 /** Shape recognition (shapes.js): what a held stroke becomes, what stays as drawn, following the pen, the hold. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recognize, follow, strokePoints, holdWatch, letterHeight, HOLD_MS, HOLD_PX, MIN_SHAPE, LETTER_K } from '../src/shapes.js';
+import { recognize, follow, strokePoints, holdWatch, letterHeight, HOLD_MS, HOLD_PX, DEFAULTS } from '../src/shapes.js';
 import { addPoint } from '../src/model.js';
+
+const { MIN_SHAPE, LETTER_K } = DEFAULTS;
 
 /** A seeded random source, so noisy strokes are the same on every run. */
 function rng(seed) {

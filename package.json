@@ -27,6 +27,10 @@
     "./styles.js": {
       "types": "./src/styles.d.ts",
       "default": "./src/styles.js"
+    },
+    "./calibration.js": {
+      "types": "./src/calibration.d.ts",
+      "default": "./src/calibration.js"
     }
   },
   "files": [

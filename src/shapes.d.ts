@@ -31,12 +31,23 @@ export interface Shape {
 export const HOLD_MS: number;
 /** screen px the pen may wander while held */
 export const HOLD_PX: number;
-/** the shortest stroke that becomes a line, in units */
-export const MIN_LINE: number;
-/** the least size of a closed shape, in units (smaller loops are letters) */
-export const MIN_SHAPE: number;
-/** with writing near, a closed shape is at least this many times its letters' height */
-export const LETTER_K: number;
+/**
+ * Every threshold recognition decides by (shapes.js documents each): lengths in units, angles in degrees, the rest
+ * shares. MIN_LINE: the shortest line; MIN_SHAPE: the least closed shape or arrow; LETTER_K: with writing near, a
+ * closed shape is at least this many times its letters' height; TOL_*: each clean figure's tolerance.
+ */
+export type Thresholds = Readonly<Record<
+  | 'MIN_LINE' | 'MIN_SHAPE' | 'LETTER_K' | 'WRITING' | 'LETTER_DOT' | 'LETTER_COUNT'
+  | 'LINE_DEV' | 'LINE_SLACK' | 'LINE_PATH'
+  | 'MIN_TURNS' | 'MAX_TURNS' | 'GAP' | 'ELL_ERR' | 'ELL_MAX' | 'ELL_THIN' | 'OVAL_LONG' | 'OVAL_SKEW' | 'SMALL' | 'SMALL_ROUND'
+  | 'POLY_EPS' | 'POLY_NEAR' | 'POLY_ERR' | 'POLY_MAX' | 'POLY_BETTER' | 'STRAIGHT' | 'SPIKE'
+  | 'TOL_SQUARE' | 'TOL_RECT' | 'TOL_RHOMBUS' | 'TOL_ISO_TRAPEZOID' | 'TOL_PARALLELOGRAM' | 'TOL_TRAPEZOID'
+  | 'TOL_EQUILATERAL' | 'TOL_RIGHT_ISOSCELES' | 'TOL_ISOSCELES' | 'TOL_RIGHT_TRIANGLE'
+  | 'ARROW_EPS' | 'ARROW_OPEN' | 'SHAFT_TURN' | 'BARB_BACK' | 'BARB_ONE' | 'BARB_LEAST' | 'HEAD_MAX' | 'HEAD_MIN' | 'HEAD_LEAST'
+  | 'V_EPS' | 'V_EVEN' | 'V_MIN_OPEN' | 'V_MAX_OPEN' | 'V_ALONE' | 'V_OPEN' | 'ATTACH' | 'ATTACH_LEAST' | 'ATTACH_ANGLE',
+  number
+>>;
+export const DEFAULTS: Thresholds;
 
 /**
  * The shape a stroke (its flat [x, y, pressure, …]) was drawn as, or null when it fits none well. Loops lean to
@@ -46,10 +57,11 @@ export const LETTER_K: number;
  * near: the page's strokes; the writing among them raises the least size of a closed shape or an arrow
  * (letterHeight), and a "V" held at the end of a line among them becomes that line's arrowhead.
  * shapes: false → only a straight line, from any stroke at least MIN_LINE between its ends.
+ * thresholds: some of DEFAULTS changed, the rest kept.
  */
-export function recognize(p: number[], opts?: { shapes?: boolean; near?: ReadonlyArray<{ p: number[]; k?: 1 }> | null }): Shape | null;
+export function recognize(p: number[], opts?: { shapes?: boolean; near?: ReadonlyArray<{ p: number[]; k?: 1 }> | null; thresholds?: Partial<Thresholds> | null }): Shape | null;
 /** The median height of the last strokes of writing among `strokes` (units), or 0 with too few to tell. */
-export function letterHeight(strokes: ReadonlyArray<{ p: number[]; k?: 1 }> | null | undefined): number;
+export function letterHeight(strokes: ReadonlyArray<{ p: number[]; k?: 1 }> | null | undefined, thresholds?: Thresholds): number;
 /**
  * The shape turned and scaled about its pivot so that `from` lands on `to` (a shape with `ang` keeps square to the
  * page within a few degrees); an arrowhead or a chevron stays where it is.

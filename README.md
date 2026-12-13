@@ -10,7 +10,8 @@ can serve them as they are and a bundled app (an Obsidian plugin, say) can impor
 | `src/ops.js` | Changes as operations (`diff`, `apply`): what devices send each other |
 | `src/pad.js` | The pad: pages, a toolbar and a full screen with every tool |
 | `src/material.js` | `renderMaterial`: HTML (a problem, its figure, its code) rendered once into a page's picture |
-| `src/shapes.js` | Shape recognition: what a stroke held still at its end becomes |
+| `src/shapes.js` | Shape recognition: what a stroke held still at its end becomes; every threshold in `DEFAULTS` |
+| `src/calibration.js` | Calibration sheets: strokes drawn to order, as an ink document, and what the recognizer makes of them |
 | `src/styles.js` | The pad's CSS (`injectStyles()`), themed through custom properties |
 | `src/sync.js` | Live sync of a pad with a server document, with an offline cache |
 
@@ -76,7 +77,8 @@ pad.onChange(() => save(stringify(pad.pages)));
   writing stays ink. Without the hold nothing changes. A shape is an ordinary stroke
   (its outline as points), so files, sync, the eraser, the lasso and export treat it like any other; one undo brings
   back the stroke as drawn, the next removes it. `shapes: false` keeps only the straight line, made from any stroke
-  held still.
+  held still. Every threshold the recognizer decides by is in `DEFAULTS` (shapes.js); `recognize(p, { thresholds })`
+  takes some of them changed, and the calibration below fits them to a hand.
 - **A page's picture:** `pad.setBackground({ src, w, h })` puts a picture at the first page's top left, under the
   ink: the problem being worked on, to write next to and over. It is part of the document (the page's `bg`), so every
   device shows the same pixels at the same units and ink drawn on one lines up with it on all of them. Make it once
@@ -214,13 +216,41 @@ ancestor don't reach the pad.
 
 `--ink-radius`, `--ink-shadow`, `--ink-font` and `--ink-mono` set the shape and the fonts.
 
+## Calibration
+
+Shapes snap by thresholds (`DEFAULTS` in `src/shapes.js`): how far a square's corners may stray, how big a loop must
+be next to the writing on the page, and some fifty more. They can be fitted to one person's hand from a calibration
+sheet: each shape drawn five or more times, and lines of writing with the letters and signs that must stay ink
+(o, 0, a, 4, 8, >, →, a check mark, …).
+
+A sheet is an ink document (`src/calibration.js` has the details): one page per prompt, its id
+`<expected kind>~<variant>` (`square~1`, `circle~small`, `ink~arrows` for writing that should stay as drawn), each
+stroke's id `b<box>.<id>`, and on each stroke its timing: `t` (ms since the pen touched, per point), `up` (when it
+lifted) and `hold` (how long it stayed still before that), so a stroke is judged on the points the pad had when the
+hold fired. In each box the strokes before a stroke are its page (the writing's height, an arrowhead's line).
+
+```sh
+node tools/calibrate.mjs sheet.json [more.json …]          # a stored document, or { version, doc } from GET
+node tools/calibrate.mjs https://host/_tutor/ink/calib/x   # straight from a server speaking the sync protocol
+node tools/calibrate.mjs sheet.json --only TOL_SQUARE,TOL_RECT --weight 5
+node tools/calibrate.mjs sheet.json --write                # put the fitted values into src/shapes.js
+```
+
+It prints what the current thresholds make of every prompt (how many came out right, and what the rest became), then
+searches: each threshold in turn over a grid from a quarter to four times its value, kept where fewer strokes come out
+wrong, a snapped stroke of writing costing `--weight` (3) and a missed shape 1. A value moves only for a strict gain,
+to the middle of the best range, and the search goes round until nothing moves. Last: the accuracy per prompt before
+and after, and the changed `DEFAULTS`. After `--write`, run the tests and copy `src/shapes.js` to wherever it is
+vendored.
+
 ## Tests
 
 `npm test` (Node 20+): the model, the file format, operations, the pad's sizes and screen-to-page mapping, shape
 recognition (circles, ellipses, lines, polygons, strokes that must stay as drawn, the hold on a fake clock), the side
 button's presses and double clicks from synthetic pointer sequences (a desktop browser, Learn's app, Android WebView),
 and live sync between two devices against an in-memory server. The sync tests cover drafts, strokes erased before
-they were sent, and offline.
+they were sent, and offline. The calibration tests check how a sheet's strokes are judged and that the fitter brings
+deliberately mis-set thresholds back on a small synthetic sheet (`test/fixtures/calibration.json`).
 
 `demo/index.html` is a pad on a page to try things by hand: serve the repo's root with any static server and open
 `/demo/`.
