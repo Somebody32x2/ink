@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { samples, asSeen, cost, tally } from '../src/calibration.js';
+import { samples, asSeen, cost, tally, correct } from '../src/calibration.js';
 import { DEFAULTS, HOLD_MS } from '../src/shapes.js';
 import { fit, rewrite, docOf } from '../tools/calibrate.mjs';
 
@@ -43,6 +43,15 @@ test('samples: each stroke in its box with the strokes before it as its page; an
   ]);
   assert.equal(docOf({ version: 3, doc }), doc, 'a server answer');
   assert.equal(docOf(doc), doc, 'a stored document');
+});
+
+test('a rhombus prompt takes a diamond (a square on its corner); a slip of the pen in a shape\'s box is no sample', () => {
+  assert.ok(correct('square', 'rhombus'));
+  assert.ok(!correct('rect', 'rhombus'));
+  assert.ok(!correct('rhombus', 'square'), 'a square prompt wants a square');
+  assert.ok(!correct(null, 'rhombus'));
+  const doc = { pages: [{ id: 'rhombus~1', h: 300, strokes: [line('b0.slip', 10, 10, 13, 12), line('b0.side', 0, 0, 100, 0)] }] };
+  assert.deepEqual(samples(doc).map((s) => [s.id, s.near.length]), [['b0.side', 1]]);
 });
 
 test('the fitter brings deliberately mis-set thresholds back: squares snap again, an "o" in writing stays ink', () => {

@@ -35,11 +35,15 @@ export function expectedOf(pageId: string): ShapeKind | null;
 export function boxOf(strokeId: string): number;
 /** The points the recognizer would have had: a stroke held HOLD_MS or longer only up to when the hold fired. */
 export function asSeen(stroke: CalibrationStroke): number[];
-/** Every stroke of a sheet to judge, in order. */
+/** A stroke under this many units both ways in a shape's prompt is a slip of the pen, not a sample. */
+export const SLIP: number;
+/** Kinds also right for a prompt: special cases of its figure (a rhombus drawn as a square standing on a corner). */
+export const ALSO: Readonly<Partial<Record<ShapeKind, readonly ShapeKind[]>>>;
+/** Every stroke of a sheet to judge, in order (but slips of the pen in a shape's prompt). */
 export function samples(doc: { pages?: { id: string; strokes?: CalibrationStroke[] }[] } | null): CalibrationSample[];
 /** What recognize() makes of a sample. */
 export function judge(sample: CalibrationSample, thresholds?: Partial<Thresholds> | null): ShapeKind | null;
-/** The kind expected; for writing (null), ink or a straight line. */
+/** The kind expected, or one of ALSO's special cases of it; for writing (null), ink or a straight line. */
 export function correct(kind: ShapeKind | null, expected: ShapeKind | null): boolean;
 /** Per prompt: how many samples, how many right, and what they became ('ink': stayed as drawn). */
 export function tally(

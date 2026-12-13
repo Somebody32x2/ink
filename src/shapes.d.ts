@@ -33,17 +33,18 @@ export const HOLD_MS: number;
 export const HOLD_PX: number;
 /**
  * Every threshold recognition decides by (shapes.js documents each): lengths in units, angles in degrees, the rest
- * shares. MIN_LINE: the shortest line; MIN_SHAPE: the least closed shape or arrow; LETTER_K: with writing near, a
- * closed shape is at least this many times its letters' height; TOL_*: each clean figure's tolerance.
+ * shares. MIN_LINE: the shortest line; MIN_SHAPE: the least closed shape; MIN_ARROW: the least arrow, arrowhead's line
+ * or chevron; LETTER_K: with writing near, either is at least this many times its letters' height; TOL_*: each clean
+ * figure's tolerance.
  */
 export type Thresholds = Readonly<Record<
-  | 'MIN_LINE' | 'MIN_SHAPE' | 'LETTER_K' | 'WRITING' | 'LETTER_DOT' | 'LETTER_COUNT'
+  | 'MIN_LINE' | 'MIN_SHAPE' | 'MIN_ARROW' | 'LETTER_K' | 'WRITING' | 'LETTER_DOT' | 'LETTER_COUNT'
   | 'LINE_DEV' | 'LINE_SLACK' | 'LINE_PATH'
   | 'MIN_TURNS' | 'MAX_TURNS' | 'GAP' | 'ELL_ERR' | 'ELL_MAX' | 'ELL_THIN' | 'OVAL_LONG' | 'OVAL_SKEW' | 'SMALL' | 'SMALL_ROUND'
-  | 'POLY_EPS' | 'POLY_NEAR' | 'POLY_ERR' | 'POLY_MAX' | 'POLY_BETTER' | 'STRAIGHT' | 'SPIKE'
+  | 'CORNER_WIN' | 'CORNER_GAIN' | 'POLY_ERR' | 'POLY_MAX' | 'POLY_BETTER' | 'STRAIGHT' | 'SPIKE'
   | 'TOL_SQUARE' | 'TOL_RECT' | 'TOL_RHOMBUS' | 'TOL_ISO_TRAPEZOID' | 'TOL_PARALLELOGRAM' | 'TOL_TRAPEZOID'
   | 'TOL_EQUILATERAL' | 'TOL_RIGHT_ISOSCELES' | 'TOL_ISOSCELES' | 'TOL_RIGHT_TRIANGLE'
-  | 'ARROW_EPS' | 'ARROW_OPEN' | 'SHAFT_TURN' | 'BARB_BACK' | 'BARB_ONE' | 'BARB_LEAST' | 'HEAD_MAX' | 'HEAD_MIN' | 'HEAD_LEAST'
+  | 'ARROW_WIN' | 'ARROW_OPEN' | 'SHAFT_CHORD' | 'SHAFT_TURN' | 'BARB_BACK' | 'BARB_ONE' | 'BARB_LEAST' | 'HEAD_MAX' | 'HEAD_ONE' | 'HEAD_MIN' | 'HEAD_LEAST'
   | 'V_EPS' | 'V_EVEN' | 'V_MIN_OPEN' | 'V_MAX_OPEN' | 'V_ALONE' | 'V_OPEN' | 'ATTACH' | 'ATTACH_LEAST' | 'ATTACH_ANGLE',
   number
 >>;
@@ -53,7 +54,7 @@ export const DEFAULTS: Thresholds;
  * The shape a stroke (its flat [x, y, pressure, …]) was drawn as, or null when it fits none well. Loops lean to
  * circles; only a big, clearly skewed one is an ellipse. Four or three corners become the cleanest figure that fits
  * (square, rect, rhombus, iso-trapezoid, parallelogram, trapezoid; equilateral, right-isosceles, isosceles,
- * right-triangle), else the corners as drawn. A shaft with barbs is an arrow.
+ * right-triangle), else the corners as drawn. A shaft with a head at one end or both, however drawn, is an arrow.
  * near: the page's strokes; the writing among them raises the least size of a closed shape or an arrow
  * (letterHeight), and a "V" held at the end of a line among them becomes that line's arrowhead.
  * shapes: false → only a straight line, from any stroke at least MIN_LINE between its ends.

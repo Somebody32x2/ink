@@ -1,68 +1,11 @@
 /** Shape recognition (shapes.js): what a held stroke becomes, what stays as drawn, following the pen, the hold. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { recognize, follow, strokePoints, holdWatch, letterHeight, HOLD_MS, HOLD_PX, DEFAULTS } from '../src/shapes.js';
-import { addPoint } from '../src/model.js';
+import { rng, stroke, ellipse, polygon, run, path } from '../tools/synthetic.mjs';
 
 const { MIN_SHAPE, LETTER_K } = DEFAULTS;
-
-/** A seeded random source, so noisy strokes are the same on every run. */
-function rng(seed) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 2 ** 32;
-  };
-}
-
-/** A stroke through (x, y) points as the pad records them (addPoint drops points too close together). */
-function stroke(xy) {
-  const s = { p: [] };
-  for (const [x, y] of xy) addPoint(s, x, y, 0.5);
-  return s.p;
-}
-
-/**
- * A hand-drawn ellipse: center (cx, cy), semi-axes a, b, turned by ang, going `turns` around from angle t0, with a
- * wobble of `noise` (a share of the radius, slowly varying like a hand's) and a jitter of a unit or so.
- */
-function ellipse({ cx = 500, cy = 400, a = 100, b = a, ang = 0, turns = 1, t0 = 0.3, noise = 0, seed = 1, n = 160 }) {
-  const r = rng(seed);
-  const phase = [r() * 6, r() * 6, r() * 6];
-  const out = [];
-  for (let i = 0; i <= n * turns; i++) {
-    const t = t0 + (i / n) * Math.PI * 2;
-    const wob = 1 + noise * (0.6 * Math.sin(2 * t + phase[0]) + 0.3 * Math.sin(3 * t + phase[1]) + 0.2 * Math.sin(5 * t + phase[2]));
-    const u = a * wob * Math.cos(t);
-    const v = b * wob * Math.sin(t);
-    out.push([cx + u * Math.cos(ang) - v * Math.sin(ang) + (r() - 0.5) * 1.2, cy + u * Math.sin(ang) + v * Math.cos(ang) + (r() - 0.5) * 1.2]);
-  }
-  return stroke(out);
-}
-
-/** A hand-drawn polygon through `corners` (closed), sides bowed by `bow` units, starting `start` along the first side. */
-function polygon(corners, { bow = 0, seed = 1, start = 0, overshoot = 0, step = 3 } = {}) {
-  const r = rng(seed);
-  const pts = [];
-  const n = corners.length;
-  for (let i = 0; i < n; i++) {
-    const a = corners[i];
-    const b = corners[(i + 1) % n];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const nx = -(b[1] - a[1]) / len;
-    const ny = (b[0] - a[0]) / len;
-    const k = Math.ceil(len / step);
-    for (let j = 0; j < k; j++) {
-      const t = j / k;
-      const off = bow * Math.sin(Math.PI * t) + (r() - 0.5) * 1.2;
-      pts.push([a[0] + t * (b[0] - a[0]) + off * nx, a[1] + t * (b[1] - a[1]) + off * ny]);
-    }
-  }
-  const s = Math.round(start * pts.length);
-  const ring = [...pts.slice(s), ...pts.slice(0, s)];
-  const extra = Math.round(overshoot * pts.length);
-  return stroke([...ring, ...ring.slice(0, extra + 1)]);
-}
 
 /** A circle's fitted radius and center, from its outline. */
 function circleOf(shape) {
@@ -183,7 +126,7 @@ const sideDir = (c, i) => {
 };
 const parallel = (c, i, j) => {
   const d = Math.abs(sideDir(c, i) - sideDir(c, j));
-  return Math.min(d, 180 - d) < 1e-6;
+  return Math.min(d, 180 - d) < 1e-3; // corners are rounded to a thousandth of a unit
 };
 const turned = (pts, t, [ox, oy] = [500, 400]) => pts.map(([x, y]) => [ox + (x - ox) * Math.cos(t) - (y - oy) * Math.sin(t), oy + (x - ox) * Math.sin(t) + (y - oy) * Math.cos(t)]);
 
@@ -285,21 +228,12 @@ test('triangles: equilateral, right isosceles, isosceles, right, and any other a
   assert.ok(r.angles.some((a) => Math.abs(a - 90) < 1e-3));
   near(sideDir(r.c, 0) % 90, 0, 1e-3, 'its legs square to the page');
 
-  const scalene = [[200, 500], [700, 500], [537, 305]];
+  const scalene = [[200, 500], [700, 500], [560, 380]]; // no corner near square (121°, 37°, 22°)
   const s = recognize(polygon(scalene, { bow: 1 }));
   assert.equal(s?.kind, 'triangle');
   for (const q of scalene) assert.ok(measure(s).c.some((k) => Math.hypot(k[0] - q[0], k[1] - q[1]) < 12), `corner ${q}`);
 });
 
-/** A straight run of points from a to b, a point every 4 units, with a little jitter. */
-function run(a, b, r = rng(5)) {
-  const n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4));
-  const out = [];
-  for (let k = 1; k <= n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n + (r() - 0.5), a[1] + ((b[1] - a[1]) * k) / n + (r() - 0.5)]);
-  return out;
-}
-/** A path through the corners, as drawn. */
-const path = (...cs) => stroke([cs[0], ...cs.slice(1).flatMap((c, i) => run(cs[i], c))]);
 /** An arrow's barbs: their tips' distances from the head's tip, and their angles from straight back along `dir`. */
 function barbs(tip, b1, b2, dir) {
   const ang = (b) => {
@@ -472,6 +406,11 @@ test('letters and digits at handwriting size stay ink, with writing around them 
   // the floor rises with the writing: a circle a bit bigger than letters still snaps
   assert.equal(recognize(ellipse({ a: (LETTER_K * typical) / 2 + 6, noise: 0.03 }), { near: writing })?.kind, 'circle');
   assert.ok(MIN_SHAPE <= 36);
+});
+
+test('strokes from a real calibration sheet: heads however drawn, figures drawn on past their close; writing stays ink', () => {
+  const hand = JSON.parse(readFileSync(new URL('./fixtures/hand.json', import.meta.url), 'utf8'));
+  for (const s of hand.strokes) assert.equal(recognize(s.p, { near: s.near })?.kind ?? null, s.want, s.what);
 });
 
 test('shapes off: only the old straight line, from any stroke long enough', () => {

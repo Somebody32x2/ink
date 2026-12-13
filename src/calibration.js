@@ -19,9 +19,12 @@
  *   samples(doc) → [sample]                every stroke to judge, in order: { page, box, id, expected, p, near }
  *       near: the strokes drawn before it in the same box (the page around it, as the pad passes it: the writing for
  *       the letter height, the line an arrowhead goes on). In an 'arrowhead' prompt only each box's last stroke is a
- *       sample (the strokes before it are its line); in every other prompt each stroke is one.
+ *       sample (the strokes before it are its line); in every other prompt each stroke is one, but for a slip of the pen
+ *       in a shape's prompt (a stroke under SLIP units both ways: no figure was drawn).
  *   judge(sample, thresholds) → kind | null          what recognize() makes of it
- *   correct(kind, expected) → boolean      the kind expected; for writing, ink or a straight line (a held "l" or
+ *   correct(kind, expected) → boolean      the kind expected, or a special case of it the prompt's figure comes out
+ *                                          as when drawn so (ALSO: a rhombus drawn standing on a corner with equal
+ *                                          diagonals is a square); for writing, ink or a straight line (a held "l" or
  *                                          "1" is a line on purpose: the writing guard is for figures, arrows, "V"s)
  *   tally(samples, thresholds) → Map(page → { expected, n, ok, got: Map(kind | 'ink' → count) })
  *   cost(samples, thresholds, { weight }) → number   the misjudged samples, a stroke of writing that snaps counting
@@ -31,6 +34,9 @@ import { readStroke } from './model.js';
 import { recognize, HOLD_MS } from './shapes.js';
 
 export const INK = 'ink';
+export const SLIP = 10;
+/** Kinds also right for a prompt: special cases of its figure. */
+export const ALSO = Object.freeze({ rhombus: Object.freeze(['square']) });
 
 export function expectedOf(pageId) {
   const kind = String(pageId).split('~')[0];
@@ -69,7 +75,8 @@ export function samples(doc) {
       const near = [];
       strokes.forEach((s, i) => {
         const p = asSeen(s);
-        if (expected !== 'arrowhead' || i === strokes.length - 1) out.push({ page: pg.id, box, id: s.id, expected, p, near: near.slice() });
+        const slip = expected !== null && extent(p) < SLIP;
+        if (!slip && (expected !== 'arrowhead' || i === strokes.length - 1)) out.push({ page: pg.id, box, id: s.id, expected, p, near: near.slice() });
         near.push({ p: readStroke(s).p });
       });
     }
@@ -77,9 +84,25 @@ export function samples(doc) {
   return out;
 }
 
+/** The larger side of the points' box. */
+function extent(p) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (let i = 0; i + 1 < p.length; i += 3) {
+    x0 = Math.min(x0, p[i]);
+    x1 = Math.max(x1, p[i]);
+    y0 = Math.min(y0, p[i + 1]);
+    y1 = Math.max(y1, p[i + 1]);
+  }
+  return Math.max(x1 - x0, y1 - y0);
+}
+
 export const judge = (sample, thresholds = null) => recognize(sample.p, { near: sample.near, thresholds })?.kind ?? null;
 
-export const correct = (kind, expected) => kind === expected || (expected === null && kind === 'line');
+export const correct = (kind, expected) =>
+  kind === expected || (expected === null ? kind === 'line' : kind !== null && (ALSO[expected]?.includes(kind) ?? false));
 
 export function tally(list, thresholds = null) {
   const out = new Map();

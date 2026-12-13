@@ -3,10 +3,13 @@
  * Fits the shape recognizer's thresholds (src/shapes.js DEFAULTS) to calibration sheets (src/calibration.js): strokes
  * drawn to order, each with the kind it should become, or writing that should stay ink.
  *
- *   node tools/calibrate.mjs <sheet>… [--weight 3] [--only KEY,KEY] [--skip KEY,KEY] [--passes 4] [--write]
+ *   node tools/calibrate.mjs <sheet>… [--weight 3] [--guard 3] [--only KEY,KEY] [--skip KEY,KEY] [--passes 4] [--write]
  *     sheet     a file (an ink document as stored, or a server's { version, doc } answer), an http(s) URL of one, or -
  *               for stdin
  *     --weight  what a stroke of writing that snaps costs, against 1 for a missed shape (default 3)
+ *     --guard   what each synthetic stroke judged wrong costs (tools/synthetic.mjs: figures of every kind, letters and
+ *               signs that stay ink; default 3, 0 for none): a sheet has a few strokes of each shape, and a fit to them
+ *               alone loses what they don't show (a sheet without rectangles happily makes every rectangle a square)
  *     --only / --skip   the DEFAULTS names searched (default: all)
  *     --write   puts the fitted values into src/shapes.js
  *
@@ -15,18 +18,20 @@
  * changes only on a strict gain, to the middle of the best run of grid values (so it doesn't sit on the edge of the
  * strokes it was fitted to). Ends with the accuracy per prompt before and after and the changed DEFAULTS.
  *
- * As a module: fit(samples, { start, keys, weight, passes }) → { thresholds, changed, before, after }
+ * As a module: fit(samples, { start, keys, weight, passes, guard, guardWeight }) → { thresholds, changed, before, after }
+ *   guard: samples that each cost guardWeight when judged wrong (default none)
  */
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS } from '../src/shapes.js';
-import { samples as samplesOf, tally, cost, INK } from '../src/calibration.js';
+import { samples as samplesOf, tally, cost, judge, correct, INK } from '../src/calibration.js';
+import { samples as synthetic } from './synthetic.mjs';
 
 const SHAPES = fileURLToPath(new URL('../src/shapes.js', import.meta.url));
 const STEPS = 33; // grid values from a quarter to four times
 const DEGREES = new Set(['STRAIGHT', 'SPIKE', 'SHAFT_TURN', 'BARB_BACK', 'BARB_ONE', 'BARB_LEAST', 'V_MIN_OPEN', 'V_MAX_OPEN', 'V_OPEN', 'ATTACH_ANGLE']);
-const SHARES = new Set(['OVAL_SKEW', 'SMALL_ROUND', 'V_EVEN', 'V_ALONE', 'POLY_BETTER', 'ELL_THIN', 'HEAD_MIN', 'HEAD_MAX', 'ARROW_OPEN', 'MIN_TURNS']);
+const SHARES = new Set(['OVAL_SKEW', 'SMALL_ROUND', 'V_EVEN', 'V_ALONE', 'POLY_BETTER', 'ELL_THIN', 'HEAD_MIN', 'HEAD_MAX', 'HEAD_ONE', 'ARROW_WIN', 'ARROW_OPEN', 'SHAFT_CHORD', 'CORNER_WIN', 'CORNER_GAIN', 'MIN_TURNS']);
 const INTEGERS = new Set(['LETTER_COUNT']);
 
 const nice = (v) => Number(v.toPrecision(3));
@@ -46,15 +51,19 @@ export function grid(key, v) {
   return [...out].sort((a, b) => a - b);
 }
 
-export function fit(list, { start = DEFAULTS, keys = Object.keys(DEFAULTS), weight = 3, passes = 4, log = null } = {}) {
+/** How many of `list` the thresholds judge wrong. */
+const misses = (list, t) => list.reduce((n, s) => n + !correct(judge(s, t), s.expected), 0);
+
+export function fit(list, { start = DEFAULTS, keys = Object.keys(DEFAULTS), weight = 3, passes = 4, log = null, guard = [], guardWeight = 3 } = {}) {
   const t = { ...DEFAULTS, ...start };
-  const before = cost(list, t, { weight });
+  const total = (u) => cost(list, u, { weight }) + guardWeight * misses(guard, u);
+  const before = total(t);
   let now = before;
   for (let pass = 0; pass < passes; pass++) {
     let moved = false;
     for (const key of keys) {
       const was = t[key];
-      const tried = grid(key, was).map((v) => ({ v, c: cost(list, { ...t, [key]: v }, { weight }) }));
+      const tried = grid(key, was).map((v) => ({ v, c: total({ ...t, [key]: v }) }));
       const best = Math.min(...tried.map((x) => x.c));
       if (best >= now) continue;
       // the run of best values nearest the old one; its middle
@@ -108,6 +117,13 @@ export function rewrite(source, values) {
 const pct = (ok, n) => (n ? `${Math.round((100 * ok) / n)}%` : '-');
 const pad = (s, n) => String(s).padEnd(n);
 
+/** Synthetic strokes judged right: the shapes, and the strokes that stay ink. */
+function syntheticText(list, t) {
+  const shapes = list.filter((s) => s.expected !== null);
+  const ink = list.filter((s) => s.expected === null);
+  return `shapes ${pct(shapes.length - misses(shapes, t), shapes.length)}, ink ${pct(ink.length - misses(ink, t), ink.length)}`;
+}
+
 function confusion(list, thresholds) {
   const rows = tally(list, thresholds);
   const w = Math.max(6, ...[...rows.keys()].map((k) => k.length));
@@ -121,11 +137,12 @@ function confusion(list, thresholds) {
 
 async function main(argv) {
   const args = [];
-  const opt = { weight: 3, passes: 4, only: null, skip: [], write: false };
+  const opt = { weight: 3, guard: 3, passes: 4, only: null, skip: [], write: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--write') opt.write = true;
     else if (a === '--weight') opt.weight = Number(argv[++i]);
+    else if (a === '--guard') opt.guard = Number(argv[++i]);
     else if (a === '--passes') opt.passes = Number(argv[++i]);
     else if (a === '--only') opt.only = argv[++i].split(',');
     else if (a === '--skip') opt.skip = argv[++i].split(',');
@@ -142,10 +159,13 @@ async function main(argv) {
     list.push(...samplesOf(doc));
   }
   if (!list.length) throw new Error('No samples: the sheets hold no strokes in prompts.');
-  console.log(`${args.length} sheet${args.length === 1 ? '' : 's'}, ${list.length} samples (a stroke of writing that snaps costs ${opt.weight}, a missed shape 1)\n`);
+  const guard = opt.guard > 0 ? synthetic() : [];
+  console.log(`${args.length} sheet${args.length === 1 ? '' : 's'}, ${list.length} samples (a stroke of writing that snaps costs ${opt.weight}, a missed shape 1)` + (guard.length ? `; ${guard.length} synthetic strokes, each judged wrong costing ${opt.guard}` : '') + '\n');
   const old = confusion(list, null);
-  console.log(`With the current thresholds:\n${old.text}\n\nSearching ${keys.length} thresholds…`);
-  const res = fit(list, { keys, weight: opt.weight, passes: opt.passes, log: console.log });
+  console.log(`With the current thresholds:\n${old.text}\n`);
+  if (guard.length) console.log(`Synthetic: ${syntheticText(guard, null)}\n`);
+  console.log(`Searching ${keys.length} thresholds…`);
+  const res = fit(list, { keys, weight: opt.weight, passes: opt.passes, log: console.log, guard, guardWeight: opt.guard });
   if (!res.changed.length) {
     console.log(`\nNo change lowers the cost (${res.before}).`);
     return;
@@ -154,6 +174,7 @@ async function main(argv) {
   const w = Math.max(6, ...[...old.rows.keys()].map((k) => k.length));
   console.log(`\nCost ${res.before} → ${res.after}. Per prompt:\n  ${pad('prompt', w)}  before  after`);
   for (const [page, r] of old.rows) console.log(`  ${pad(page, w)}  ${pad(pct(r.ok, r.n), 7)} ${pct(next.get(page).ok, r.n)}`);
+  if (guard.length) console.log(`\nSynthetic: ${syntheticText(guard, null)} → ${syntheticText(guard, res.thresholds)}`);
   console.log('\nDEFAULTS:');
   for (const k of res.changed) console.log(`  ${k}: ${DEFAULTS[k]} → ${res.thresholds[k]}`);
   if (!opt.write) {
@@ -165,7 +186,7 @@ async function main(argv) {
   console.log(`\nWritten to ${path.relative(process.cwd(), SHAPES)}. Run npm test, then copy shapes.js to the vendored copies.`);
 }
 
-const USAGE = 'node tools/calibrate.mjs <sheet.json | URL | ->… [--weight 3] [--only KEY,KEY] [--skip KEY,KEY] [--passes 4] [--write]';
+const USAGE = 'node tools/calibrate.mjs <sheet.json | URL | ->… [--weight 3] [--guard 3] [--only KEY,KEY] [--skip KEY,KEY] [--passes 4] [--write]';
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main(process.argv.slice(2)).catch((e) => {

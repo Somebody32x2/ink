@@ -65,16 +65,19 @@ pad.onChange(() => save(stringify(pad.pages)));
   ellipse, a four-sided figure or a triangle, with a tick of the vibrator and a short glow (not fading with reduced
   motion). Until the pen lifts the shape follows it: a line's or arrow's end stays under the pen, a closed shape
   turns and grows or shrinks about its center (keeping square to the page within a few degrees). A stroke that is
-  none of these (a scribble, a spiral, an arc, a heart) stays as drawn. Corners become the cleanest figure that
-  fits them: a square, rectangle, rhombus, isosceles trapezoid, parallelogram or trapezoid; an equilateral, right
-  isosceles, isosceles or right triangle; only a figure none of these fits keeps its corners as drawn. A figure
-  within 7° of the page's axes is put square to them. Arrows: a shaft (straight, or curved and kept as drawn) with
-  barbs flicked back at one end or both gets a clean, even head; a "V" held with its tip at the end of a line
-  becomes that line's head; a big, even "V" alone becomes an even chevron. Loops lean to circles: one
+  none of these (a scribble, a spiral, an arc, a heart, an 8) stays as drawn. A figure drawn on past where it
+  closed (crossing its start, or running alongside it) is cut where its ends meet, so the tails are no sides. Its
+  corners are where the outline turns sharply over a stretch (a rounded corner is one, a bowed side none), and
+  become the cleanest figure that fits them: a square, rectangle, rhombus, isosceles trapezoid, parallelogram or
+  trapezoid; an equilateral, right isosceles, isosceles or right triangle; only a figure none of these fits keeps
+  its corners as drawn. A figure within 7° of the page's axes is put square to them. Arrows: a shaft (straight, or
+  curved and kept as drawn) with a head at one end or both gets a clean, even head, however the head was drawn
+  (barbs flicked back, out and back along a barb, a loop round the tip, a cap arched over it); a "V" held with its
+  tip at the end of a line becomes that line's head; a big, even "V" alone becomes an even chevron. Loops lean to circles: one
   stays an ellipse only when it is big and clearly skewed (over 120 units long, its axes' ratio under 0.65). Letters
-  stay letters: a loop must be at least 30 units across and 1.8 times the height of the writing on the page, and a
-  narrow loop under 64 units (a 0, an O) never snaps; arrows and chevrons follow the same size rule, so a → or a > in
-  writing stays ink. Without the hold nothing changes. A shape is an ordinary stroke
+  stay letters: a loop must be `MIN_SHAPE` units across and 1.8 times the height of the writing on the page, and a
+  narrow loop under `SMALL` units (a 0, an O) never snaps; arrows and chevrons must be `MIN_ARROW` long and as much
+  bigger than the writing, so a → or a > in writing stays ink. Without the hold nothing changes. A shape is an ordinary stroke
   (its outline as points), so files, sync, the eraser, the lasso and export treat it like any other; one undo brings
   back the stroke as drawn, the next removes it. `shapes: false` keeps only the straight line, made from any stroke
   held still. Every threshold the recognizer decides by is in `DEFAULTS` (shapes.js); `recognize(p, { thresholds })`
@@ -227,7 +230,9 @@ A sheet is an ink document (`src/calibration.js` has the details): one page per 
 `<expected kind>~<variant>` (`square~1`, `circle~small`, `ink~arrows` for writing that should stay as drawn), each
 stroke's id `b<box>.<id>`, and on each stroke its timing: `t` (ms since the pen touched, per point), `up` (when it
 lifted) and `hold` (how long it stayed still before that), so a stroke is judged on the points the pad had when the
-hold fired. In each box the strokes before a stroke are its page (the writing's height, an arrowhead's line).
+hold fired. In each box the strokes before a stroke are its page (the writing's height, an arrowhead's line). A
+prompt also takes its figure's special cases (a rhombus drawn standing on a corner with equal diagonals is a square),
+and a slip of the pen in a shape's box (under 10 units) is no sample.
 
 ```sh
 node tools/calibrate.mjs sheet.json [more.json …]          # a stored document, or { version, doc } from GET
@@ -238,7 +243,10 @@ node tools/calibrate.mjs sheet.json --write                # put the fitted valu
 
 It prints what the current thresholds make of every prompt (how many came out right, and what the rest became), then
 searches: each threshold in turn over a grid from a quarter to four times its value, kept where fewer strokes come out
-wrong, a snapped stroke of writing costing `--weight` (3) and a missed shape 1. A value moves only for a strict gain,
+wrong, a snapped stroke of writing costing `--weight` (3) and a missed shape 1. A sheet has a few strokes of each
+shape, and a fit to them alone loses what they don't show (a sheet without rectangles makes every rectangle a
+square), so the fit also counts synthetic strokes (`tools/synthetic.mjs`: figures of every kind at random sizes and
+turns, letters and signs that must stay ink), each judged wrong costing `--guard` (3; 0 for none). A value moves only for a strict gain,
 to the middle of the best range, and the search goes round until nothing moves. Last: the accuracy per prompt before
 and after, and the changed `DEFAULTS`. After `--write`, run the tests and copy `src/shapes.js` to wherever it is
 vendored.
@@ -250,7 +258,9 @@ recognition (circles, ellipses, lines, polygons, strokes that must stay as drawn
 button's presses and double clicks from synthetic pointer sequences (a desktop browser, Learn's app, Android WebView),
 and live sync between two devices against an in-memory server. The sync tests cover drafts, strokes erased before
 they were sent, and offline. The calibration tests check how a sheet's strokes are judged and that the fitter brings
-deliberately mis-set thresholds back on a small synthetic sheet (`test/fixtures/calibration.json`).
+deliberately mis-set thresholds back on a small synthetic sheet (`test/fixtures/calibration.json`). Strokes from a
+real sheet (`test/fixtures/hand.json`: arrows with retraced and looped heads, right triangles drawn on past their
+close, a diamond, and writing that comes near a shape) must snap to their kind or stay ink.
 
 `demo/index.html` is a pad on a page to try things by hand: serve the repo's root with any static server and open
 `/demo/`.
