@@ -10,7 +10,8 @@
  *     scale      device pixels per CSS px of the image (default 2: sharp on a tablet)
  *     → src: a data: URL (`type`, default image/webp, PNG where the browser can't encode it), w × h in units
  *
- * How: every element's computed style is written inline, canvases and images become data URLs, the @font-face rules
+ * How: the fonts in use are loaded first (so the layout measured is the one drawn), every element's computed style is
+ * written inline, canvases and images become data URLs, the @font-face rules
  * of the families in use are embedded (fetched once per file and kept), and the copy is drawn through an SVG
  * foreignObject onto a canvas. Fonts an image can't load would otherwise fall back (math in the wrong glyphs).
  */
@@ -98,6 +99,14 @@ export async function renderMaterial(content, { width = 640, units = WIDTH, scal
   else box.append(content);
   document.body.append(box);
   try {
+    // the fonts the copy uses, loaded before it is measured (a face no page element used yet loads only when asked)
+    const faces = new Set();
+    for (const node of [box, ...box.querySelectorAll('*')]) {
+      const cs = getComputedStyle(node);
+      const family = familiesOf(cs.fontFamily)[0];
+      if (family) faces.add(`${cs.fontStyle} ${cs.fontWeight} 16px "${family}"`);
+    }
+    await Promise.all([...faces].map((f) => document.fonts?.load(f).catch(() => {})));
     await document.fonts?.ready;
     await Promise.all([...box.querySelectorAll('img')].map((img) => img.decode?.().catch(() => {})));
     const pxW = width;
