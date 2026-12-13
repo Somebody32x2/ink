@@ -24,9 +24,11 @@
  * Drafts: while a stroke is drawn (pad.onDraft) the link posts it as it grows, { t: 'add', page, strokes: [stroke] }
  * with the stroke's final id, so the other devices see it being written; each draft replaces the last (an 'add' of an
  * id already there replaces it). Drafts stay out of what the link counts as sent, so the finished stroke goes out as
- * a normal 'add' and replaces the last draft everywhere; an abandoned stroke whose draft went out is deleted. Every
- * POST goes in order, one at a time: a draft never overtakes the edits before it, and only the newest waiting draft
- * is sent. Drafts are dropped while offline.
+ * a normal 'add' and replaces the last draft everywhere. A stroke whose draft went out but whose final 'add' never
+ * does is deleted: one abandoned (the palm), or one erased before its 'add' was sent (lifted and erased at once, or
+ * cut short by the eraser), which would otherwise stay on the other devices as a draft. Every POST goes in order, one
+ * at a time: a draft never overtakes the edits before it, and only the newest waiting draft is sent. Drafts are
+ * dropped while offline.
  */
 import { parse, toJSON, uid, writeStroke } from './model.js';
 import { snapshot, diff, apply } from './ops.js';
@@ -50,7 +52,8 @@ export function liveLink(pad, { url, fetch: fetchFn = globalThis.fetch.bind(glob
   let status = '';
   const aborts = new Set();
   let draft = null; // the newest draft waiting to go: { page, stroke } (file form)
-  let drafted = ''; // the id of the last draft posted: an abandoned stroke with this id is deleted
+  const drafted = new Set(); // ids whose drafts were posted and whose final form hasn't been: deleted if they go
+  let drawing = ''; // the id of the stroke being drawn (its drafts' id), until it ends
 
   const setStatus = (s) => {
     if (s === status) return;
@@ -89,6 +92,19 @@ export function liveLink(pad, { url, fetch: fetchFn = globalThis.fetch.bind(glob
     clearTimeout(flushTimer);
     flushTimer = 0;
     const ops = diff(snap, pad.pages);
+    if (drafted.size) {
+      // drafted strokes now done: the diff sends the kept ones; the gone ones (erased before they were sent, so the
+      // diff doesn't know them) are deleted, or their last draft stays on the other devices
+      const here = new Set();
+      for (const pg of pad.pages) for (const s of pg.strokes) here.add(s.id);
+      const gone = [];
+      for (const id of drafted) {
+        if (id === drawing) continue;
+        drafted.delete(id);
+        if (!here.has(id) && !snap.strokes.has(id)) gone.push(id);
+      }
+      if (gone.length) ops.unshift({ t: 'del', ids: gone });
+    }
     if (!ops.length) return;
     snap = snapshot(pad.pages);
     queue.push(ops);
@@ -109,7 +125,7 @@ export function liveLink(pad, { url, fetch: fetchFn = globalThis.fetch.bind(glob
           // not in `snap` or `shadow`: the stroke's final 'add' still goes, and replaces it
           const { page, stroke } = draft;
           draft = null;
-          drafted = stroke.id;
+          drafted.add(stroke.id);
           await call('POST', url, { client, ops: [{ t: 'add', page, strokes: [stroke] }] });
         } else break;
         retry = 0;
@@ -129,6 +145,7 @@ export function liveLink(pad, { url, fetch: fetchFn = globalThis.fetch.bind(glob
   const offChange = pad.onChange(({ remote }) => {
     if (remote) return;
     draft = null; // the stroke is done: its final form goes with this change
+    drawing = '';
     saveCache();
     if (!flushTimer) flushTimer = setTimeout(flush, FLUSH_MS);
   });
@@ -137,10 +154,11 @@ export function liveLink(pad, { url, fetch: fetchFn = globalThis.fetch.bind(glob
     if (closed) return;
     if (d.cancel) {
       if (draft?.stroke.id === d.cancel) draft = null;
-      if (drafted !== d.cancel) return;
-      drafted = '';
+      if (drawing === d.cancel) drawing = '';
+      if (!drafted.delete(d.cancel)) return;
       queue.push([{ t: 'del', ids: [d.cancel] }]);
     } else {
+      drawing = d.stroke.id;
       if (status !== 'live') return; // a draft is only worth sending now
       draft = { page: d.page, stroke: writeStroke(d.stroke) };
     }

@@ -97,6 +97,10 @@ function fakePad(pages = parse('')) {
       pad.pages[page].strokes.push(s);
       for (const fn of listeners) fn({ remote: false });
     },
+    /** a local edit already made to the pages */
+    applyLocal() {
+      for (const fn of listeners) fn({ remote: false });
+    },
   };
   return pad;
 }
@@ -209,4 +213,99 @@ test('ink drawn offline is kept in the cache and sent once the server answers', 
   assert.deepEqual(srv.doc.pages[0].strokes.map((s) => s.id), ['off']);
   assert.equal(ids(again.pages), 'p1:off');
   link2.close();
+});
+
+/** Two devices on one document: the tablet's link POSTs slowly (`ms`), the laptop's answers at once. */
+async function pair(ms = 30) {
+  const srv = server();
+  const net = slowPosts(srv, ms);
+  const tablet = fakePad();
+  const laptop = fakePad();
+  const a = liveLink(tablet, { url: 'http://x/doc', fetch: net.fetch });
+  const b = liveLink(laptop, { url: 'http://x/doc', fetch: srv.fetch });
+  await Promise.all([a.ready, b.ready]);
+  return { srv, net, tablet, laptop, close: () => (a.close(), b.close()) };
+}
+/** What the real pad does when its eraser takes a stroke: the stroke leaves the page, and onChange tells. */
+function erase(pad, id) {
+  for (const pg of pad.pages) pg.strokes = pg.strokes.filter((s) => s.id !== id);
+  pad.applyLocal();
+}
+const strokesOn = (pad) => pad.pages.flatMap((pg) => pg.strokes.map((s) => s.id)).join(',');
+const serverStrokes = (srv) => (srv.doc?.pages ?? []).flatMap((pg) => pg.strokes.map((s) => s.id)).join(',');
+
+test('a stroke lifted and erased at once (before its add went out) leaves no draft on the other device', async () => {
+  const { srv, net, tablet, laptop, close } = await pair(5);
+  tablet.draft({ page: 'p1', stroke: grown('s1', 4) });
+  await tick(40);
+  assert.equal(strokesOn(laptop), 's1'); // the draft shows there
+  tablet.draw(grown('s1', 6));
+  erase(tablet, 's1'); // within the link's flush delay: the diff alone sees nothing
+  await tick(150);
+  assert.deepEqual(net.posts.map((ops) => ops.map((o) => o.t).join('+')), ['add', 'del']);
+  assert.equal(serverStrokes(srv), '');
+  assert.equal(strokesOn(laptop), '');
+  close();
+});
+
+test('a stroke erased while its draft is still on the way is deleted after the draft lands', async () => {
+  const { srv, net, tablet, laptop, close } = await pair(60);
+  tablet.draft({ page: 'p1', stroke: grown('s1', 4) });
+  await tick(10); // the draft's POST is in flight
+  tablet.draw(grown('s1', 6));
+  erase(tablet, 's1');
+  await tick(250);
+  assert.equal(net.most, 1);
+  assert.deepEqual(net.posts.map((ops) => ops.map((o) => o.t).join('+')), ['add', 'del']);
+  assert.equal(serverStrokes(srv), '');
+  assert.equal(strokesOn(laptop), '');
+  close();
+});
+
+test('a stroke erased just before the next one starts drafting: only the erased one is deleted', async () => {
+  const { srv, tablet, laptop, close } = await pair(5);
+  tablet.draft({ page: 'p1', stroke: grown('s1', 4) });
+  await tick(30);
+  tablet.draw(grown('s1', 5));
+  erase(tablet, 's1');
+  tablet.draft({ page: 'p1', stroke: grown('s2', 3) }); // the next stroke has started before the link flushes
+  await tick(150);
+  assert.equal(serverStrokes(srv), 's2'); // s2's draft is still there: it is being drawn
+  assert.equal(strokesOn(laptop), 's2');
+  tablet.draft({ page: 'p1', stroke: grown('s2', 6) });
+  await tick(30);
+  tablet.draw(grown('s2', 8));
+  await tick(150);
+  assert.deepEqual(srv.doc.pages[0].strokes.map((s) => [s.id, s.p.length / 3]), [['s2', 8]]);
+  assert.deepEqual(laptop.pages[0].strokes.map((s) => [s.id, s.p.length / 3]), [['s2', 8]]);
+  close();
+});
+
+test('a stroke erased before its add is acknowledged: the delete follows the add, never overtakes it', async () => {
+  const { srv, net, tablet, laptop, close } = await pair(50);
+  tablet.draw(grown('s1', 6));
+  await tick(80); // flushed: the add is in flight
+  erase(tablet, 's1');
+  await tick(250);
+  assert.equal(net.most, 1);
+  assert.deepEqual(net.posts.map((ops) => ops.map((o) => o.t).join('+')), ['add', 'del']);
+  assert.deepEqual(srv.log.map((e) => e.ops[0].t), ['add', 'del']);
+  assert.equal(serverStrokes(srv), '');
+  assert.equal(strokesOn(laptop), '');
+  close();
+});
+
+test('a stroke cut short by the eraser (kept, then erased by the same pen) and a later stroke: only the later one stays', async () => {
+  const { srv, tablet, laptop, close } = await pair(5);
+  for (let n = 3; n <= 9; n += 3) {
+    tablet.draft({ page: 'p1', stroke: grown('cut', n) });
+    await tick(25);
+  }
+  tablet.draw(grown('cut', 10)); // the button came down mid-stroke: the stroke so far is kept…
+  erase(tablet, 'cut'); // …and erased at once by the eraser it turned into
+  tablet.draw(stroke('next'));
+  await tick(150);
+  assert.equal(serverStrokes(srv), 'next');
+  assert.equal(strokesOn(laptop), 'next');
+  close();
 });
