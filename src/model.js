@@ -373,6 +373,11 @@ export function imagePlan(pages, { maxEdge = 1568, maxImages = 6, scale = 1.4, m
     return tiles;
   };
   let s = Math.min(scale, maxEdge / Math.max(...inked.map((pg) => pg.x1 - pg.x0)));
+  // a page a little taller than one image (up to a fifth) is drawn a little smaller, not cut into a strip
+  for (const pg of inked) {
+    const h = pg.y1 - pg.y0;
+    if (h * s > maxEdge && h * s <= maxEdge * 1.2) s = Math.max(minScale, maxEdge / h);
+  }
   let tiles = plan(s);
   while (tiles.length > maxImages && s > minScale) {
     s = Math.max(minScale, s * 0.85);

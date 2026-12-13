@@ -95,6 +95,16 @@ test('a band with no free place to cut is cut straight at the limit', () => {
   assert.deepEqual(cutBands(boxes, 0, 1000, 400), [[0, 400], [400, 800], [800, 1000]]);
 });
 
+test('a page a little taller than one image is drawn a little smaller, not cut into a strip', () => {
+  // ink (or a material) from 0 to 1200 units: at the default 1.4 that's 1680 px, over the 1568 px edge
+  const tall = { h: 1300, strokes: [] };
+  const plan = imagePlan([tall], { margin: 0, extra: [{ page: 0, box: [0, 0, 600, 1200] }] });
+  assert.equal(plan.tiles.length, 1);
+  assert.ok(plan.tiles[0].h * plan.scale <= 1568 + 1e-6);
+  // far taller pages are still cut
+  assert.ok(imagePlan([{ h: 3000, strokes: [] }], { extra: [{ page: 0, box: [0, 0, 600, 2900] }] }).tiles.length > 1);
+});
+
 test('a cut that leaves only the margin under the last line makes no strip of an image', () => {
   // writing (or a material) down to 1100, the crop's margin to 1128, tiles of at most 1120: one cut at 1101, then
   // nothing but margin below it
