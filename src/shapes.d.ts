@@ -17,12 +17,18 @@ export const HOLD_PX: number;
 export const MIN_LINE: number;
 /** the least size of a closed shape, in units (smaller loops are letters) */
 export const MIN_SHAPE: number;
+/** with writing near, a closed shape is at least this many times its letters' height */
+export const LETTER_K: number;
 
 /**
- * The shape a stroke (its flat [x, y, pressure, …]) was drawn as, or null when it fits none well.
+ * The shape a stroke (its flat [x, y, pressure, …]) was drawn as, or null when it fits none well. Loops lean to
+ * circles; only a big, clearly skewed one is an ellipse.
+ * near: the page's strokes; the writing among them raises the least size of a closed shape (letterHeight).
  * shapes: false → only a straight line, from any stroke at least MIN_LINE between its ends.
  */
-export function recognize(p: number[], opts?: { shapes?: boolean }): Shape | null;
+export function recognize(p: number[], opts?: { shapes?: boolean; near?: ReadonlyArray<{ p: number[]; k?: 1 }> | null }): Shape | null;
+/** The median height of the last strokes of writing among `strokes` (units), or 0 with too few to tell. */
+export function letterHeight(strokes: ReadonlyArray<{ p: number[]; k?: 1 }> | null | undefined): number;
 /** The shape turned and scaled about its pivot so that `from` lands on `to` (rectangles and ellipses keep square to the page within a few degrees). */
 export function follow(shape: Shape, from: [number, number], to: [number, number]): Shape;
 /** An outline as a stroke's points, at one pressure. */

@@ -2,10 +2,13 @@
  * Shapes: a stroke that ends with the pen held still becomes the shape it was drawn as, and the shape keeps following
  * the pen (turned and scaled) until it lifts. No DOM. Coordinates are page units (model.js).
  *
- *   recognize(p, { shapes }) → shape | null
+ *   recognize(p, { shapes, near }) → shape | null
  *       p: a stroke's flat [x, y, pressure, …]. A straight line, a circle, an ellipse, a rectangle, a triangle or
- *       another four-sided figure; null when the stroke fits none of them well (it stays as drawn) or is too small
- *       (a line under MIN_LINE units, a closed shape under MIN_SHAPE: an "o" in handwriting stays a letter).
+ *       another four-sided figure; null when the stroke fits none of them well (it stays as drawn) or is too small:
+ *       a line under MIN_LINE units, a closed shape under MIN_SHAPE or under LETTER_K times the writing's height
+ *       (the median height of the last strokes in `near`, the page's strokes), so an "o" or a "0" stays a letter; a
+ *       narrow loop under SMALL units is a letter too. Loops lean to circles: one becomes an ellipse only when it is
+ *       big and clearly skewed (longer than OVAL_LONG, its axes' ratio under OVAL_SKEW).
  *       shapes: false → only the straight line, from any stroke long enough (the pad's snap before shapes)
  *   shape { kind, xy, pivot, ang? }
  *       kind: 'line' | 'circle' | 'ellipse' | 'rect' | 'triangle' | 'quad'
@@ -21,24 +24,29 @@
 export const HOLD_MS = 550;
 export const HOLD_PX = 5; // screen px the pen may wander while held
 export const MIN_LINE = 24;
-export const MIN_SHAPE = 40;
+export const MIN_SHAPE = 30;
+export const LETTER_K = 1.8;
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 const SAMPLES = 96;
 const LINE_DEV = 0.1; // a line's farthest point from its chord, as a share of the chord
 const LINE_PATH = 1.2; // the path no longer than this times the chord (no back and forth)
-const MIN_TURNS = 0.86; // a closed shape goes this far around its center, and at most MAX_TURNS
-const MAX_TURNS = 1.4;
-const GAP = 0.4; // and ends this close to its start, as a share of its box's diagonal
-const ELL_ERR = 0.022; // mean distance from the fit, as a share of the diagonal
-const ELL_MAX = 0.08; // the farthest point from it
+const MIN_TURNS = 0.78; // a closed shape goes this far around its center, and at most MAX_TURNS
+const MAX_TURNS = 1.6;
+const GAP = 0.55; // and ends this close to its start, as a share of its box's diagonal
+const ELL_ERR = 0.035; // mean distance from the fit, as a share of the diagonal
+const ELL_MAX = 0.12; // the farthest point from it
 const ELL_THIN = 0.12; // an ellipse thinner than this is a loop, not a shape
-const ROUND = 0.8; // an ellipse at least this round is a circle
+const OVAL_LONG = 120; // an ellipse longer than this (units)…
+const OVAL_SKEW = 0.65; // …with its axes' ratio under this stays an ellipse; any other loop is a circle
+const SMALL = 64; // a loop under this many units…
+const SMALL_ROUND = 0.7; // …narrower than this ratio is a letter (0, O, D), not a shape
+const WRITING = 60; // strokes under this tall are writing, for the letter height
 const POLY_EPS = 0.05; // corner finding tolerance, as a share of the diagonal
-const POLY_ERR = 0.018;
-const POLY_MAX = 0.07;
-const POLY_BETTER = 0.6; // a polygon wins over the ellipse when its error is under this share of the ellipse's
+const POLY_ERR = 0.025;
+const POLY_MAX = 0.09;
+const POLY_BETTER = 0.7; // a polygon wins over the ellipse when its error is under this share of the ellipse's
 const STRAIGHT = 28 * DEG; // a corner turning less than this is no corner
 const SPIKE = 150 * DEG; // one turning more is the pen doubling back
 const RIGHT = 18 * DEG; // a four-sided figure whose angles are all this close to right is a rectangle
@@ -50,7 +58,7 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 // ---------------------------------------------------------------- recognition
 
-export function recognize(p, { shapes = true } = {}) {
+export function recognize(p, { shapes = true, near = null } = {}) {
   const pts = [];
   for (let i = 0; i + 1 < p.length; i += 3) pts.push([p[i], p[i + 1]]);
   if (pts.length < 2) return null;
@@ -60,7 +68,26 @@ export function recognize(p, { shapes = true } = {}) {
   if (!shapes) return chord >= MIN_LINE ? line(first, last) : null;
   const len = pathLength(pts);
   if (chord >= MIN_LINE && len <= chord * LINE_PATH && maxOffLine(pts, first, last) <= Math.max(3, chord * LINE_DEV)) return line(first, last);
-  return closedShape(pts, len);
+  return closedShape(pts, len, Math.max(MIN_SHAPE, LETTER_K * letterHeight(near)));
+}
+
+/** The median height of the last strokes of writing (under WRITING units tall, more than a dot); 0 with too few. */
+export function letterHeight(strokes) {
+  const hs = [];
+  for (let i = (strokes?.length ?? 0) - 1; i >= 0 && hs.length < 40; i--) {
+    const s = strokes[i];
+    if (s.k === 1) continue;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    for (let j = 1; j < s.p.length; j += 3) {
+      y0 = Math.min(y0, s.p[j]);
+      y1 = Math.max(y1, s.p[j]);
+    }
+    if (y1 - y0 >= 4 && y1 - y0 < WRITING) hs.push(y1 - y0);
+  }
+  if (hs.length < 5) return 0;
+  hs.sort((a, b) => a - b);
+  return hs[hs.length >> 1];
 }
 
 const line = (a, b) => ({ kind: 'line', xy: [a[0], a[1], b[0], b[1]], pivot: [a[0], a[1]] });
@@ -135,10 +162,11 @@ function turns(pts, cx, cy) {
   return sum / TAU;
 }
 
-function closedShape(raw, len) {
+function closedShape(raw, len, least) {
   const [x0, y0, x1, y1] = box(raw);
   const diag = Math.hypot(x1 - x0, y1 - y0);
-  if (Math.max(x1 - x0, y1 - y0) < MIN_SHAPE || len < MIN_SHAPE) return null;
+  const size = Math.max(x1 - x0, y1 - y0);
+  if (size < least || len < least) return null;
   const pts = resample(raw);
   const t = Math.abs(turns(pts, (x0 + x1) / 2, (y0 + y1) / 2));
   if (t < MIN_TURNS || t > MAX_TURNS) return null;
@@ -147,8 +175,9 @@ function closedShape(raw, len) {
   const ell = fitEllipse(pts, diag);
   const poly = fitPolygon(pts, diag);
   if (poly && poly.err <= POLY_ERR && poly.max <= POLY_MAX && (!ell || poly.err < ell.err * POLY_BETTER)) return polygonShape(poly.corners);
-  if (ell && ell.err <= ELL_ERR && ell.max <= ELL_MAX && ell.b / ell.a >= ELL_THIN) return ellipseShape(ell);
-  return null;
+  if (!ell || ell.err > ELL_ERR || ell.max > ELL_MAX || ell.b / ell.a < ELL_THIN) return null;
+  if (size < SMALL && ell.b / ell.a < SMALL_ROUND) return null;
+  return ellipseShape(ell);
 }
 
 // ---------------------------------------------------------------- ellipses
@@ -251,7 +280,7 @@ function squared(ang) {
 }
 
 function ellipseShape({ cx, cy, a, b, ang }) {
-  const round = b / a >= ROUND;
+  const round = 2 * a <= OVAL_LONG || b / a >= OVAL_SKEW;
   if (round) a = b = (a + b) / 2;
   ang = round ? 0 : squared(ang);
   const per = Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));

@@ -1,7 +1,7 @@
 /** Shape recognition (shapes.js): what a held stroke becomes, what stays as drawn, following the pen, the hold. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recognize, follow, strokePoints, holdWatch, HOLD_MS, HOLD_PX, MIN_SHAPE } from '../src/shapes.js';
+import { recognize, follow, strokePoints, holdWatch, letterHeight, HOLD_MS, HOLD_PX, MIN_SHAPE, LETTER_K } from '../src/shapes.js';
 import { addPoint } from '../src/model.js';
 
 /** A seeded random source, so noisy strokes are the same on every run. */
@@ -92,8 +92,8 @@ test('circles of every size snap to a true circle at their center and radius', (
 });
 
 test('a circle left a little open or drawn past its start still snaps; an arc does not', () => {
-  for (const turns of [0.88, 0.93, 1.05, 1.2]) assert.equal(recognize(ellipse({ a: 120, noise: 0.03, turns }))?.kind, 'circle', `turns ${turns}`);
-  for (const turns of [0.5, 0.75]) assert.equal(recognize(ellipse({ a: 120, noise: 0.03, turns })), null, `arc of ${turns}`);
+  for (const turns of [0.8, 0.88, 0.93, 1.05, 1.2, 1.5]) assert.equal(recognize(ellipse({ a: 120, noise: 0.03, turns }))?.kind, 'circle', `turns ${turns}`);
+  for (const turns of [0.5, 0.7]) assert.equal(recognize(ellipse({ a: 120, noise: 0.03, turns })), null, `arc of ${turns}`);
   assert.equal(recognize(ellipse({ a: 120, turns: 2.2 })), null, 'drawn round twice: a scribble, not a circle');
 });
 
@@ -201,6 +201,53 @@ test('scribbles, letters, spirals and unclosed loops stay as drawn', () => {
   assert.equal(recognize(stroke([[0, 0]])), null, 'a dot');
 });
 const TAU2 = Math.PI * 2;
+
+test('loose circles snap: wobbly, left open, small on a blank page', () => {
+  for (const seed of [1, 2, 3, 4, 5]) assert.equal(recognize(ellipse({ a: 90, noise: 0.14, seed }))?.kind, 'circle', `wobble, seed ${seed}`);
+  assert.equal(recognize(ellipse({ a: 70, noise: 0.08, turns: 0.82, seed: 6 }))?.kind, 'circle', 'open and wobbly');
+  assert.equal(recognize(ellipse({ a: 18, noise: 0.03 }))?.kind, 'circle', `${36} units across, no writing near`);
+});
+
+test('loops lean to circles: only a big, clearly skewed one stays an ellipse', () => {
+  // small or mildly squashed: a circle between the axes
+  for (const [a, b] of [[55, 30], [100, 70], [140, 95], [40, 30]]) {
+    const s = recognize(ellipse({ a, b, ang: 0.3, noise: 0.03 }));
+    assert.equal(s?.kind, 'circle', `${a}×${b}`);
+    near(circleOf(s).r, (a + b) / 2, (a + b) * 0.06, `${a}×${b} radius`);
+  }
+  // big and skewed: an ellipse, even a wobbly one
+  for (const [a, b, noise] of [[150, 80, 0.03], [70, 40, 0.03], [200, 90, 0.07], [120, 70, 0.05]]) {
+    assert.equal(recognize(ellipse({ a, b, ang: 0.5, noise, seed: 3 }))?.kind, 'ellipse', `${a}×${b}, noise ${noise}`);
+  }
+});
+
+test('letters and digits at handwriting size stay ink, with writing around them or on a blank page', () => {
+  // a line of writing: strokes 14–26 units tall
+  const writing = [];
+  for (let i = 0; i < 30; i++) {
+    const h = 14 + ((i * 7) % 13);
+    writing.push({ p: stroke([[100 + i * 20, 200], [105 + i * 20, 200 - h], [110 + i * 20, 200]]) });
+  }
+  const typical = letterHeight(writing);
+  assert.ok(typical >= 18 && typical <= 22, `letter height ${typical}`);
+  assert.equal(letterHeight(writing.slice(0, 3)), 0, 'too few strokes to tell');
+  assert.equal(letterHeight([{ p: stroke([[0, 0], [0, 400]]) }, ...writing.slice(0, 4)]), 0, 'a drawing is not writing');
+  const o = (w, h, seed) => ellipse({ a: Math.max(w, h) / 2, b: Math.min(w, h) / 2, ang: h > w ? Math.PI / 2 : 0, noise: 0.04, seed });
+  for (const [what, w, h] of [['o', 16, 14], ['O', 30, 32], ['0', 20, 32], ['big 0', 22, 34]]) {
+    assert.equal(recognize(o(w, h, 2), { near: writing }), null, `${what} among writing`);
+  }
+  // on a blank page: small letters, and narrow loops of letter size (a 0, an O written tall)
+  for (const [what, w, h] of [['o', 16, 14], ['0', 18, 30], ['0 written large', 26, 44], ['tall O', 36, 56]]) {
+    assert.equal(recognize(o(w, h, 3)), null, `${what} alone`);
+  }
+  // an 8 in one stroke goes round two loops, not round its middle
+  const eight = [];
+  for (let t = 0; t <= TAU2; t += 0.05) eight.push([300 + 14 * Math.sin(2 * t), 300 - 25 * Math.cos(t)]);
+  assert.equal(recognize(stroke(eight)), null, 'an 8');
+  // the floor rises with the writing: a circle a bit bigger than letters still snaps
+  assert.equal(recognize(ellipse({ a: (LETTER_K * typical) / 2 + 6, noise: 0.03 }), { near: writing })?.kind, 'circle');
+  assert.ok(MIN_SHAPE <= 36);
+});
 
 test('shapes off: only the old straight line, from any stroke long enough', () => {
   const arc = [];

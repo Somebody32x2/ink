@@ -1232,7 +1232,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   /** The pen held still at the end of a stroke: the stroke becomes its shape, if it is one (shapes.js). */
   function snap(a) {
     if (active !== a || a.shape) return;
-    const shape = recognize(a.stroke.p, { shapes });
+    const shape = recognize(a.stroke.p, { shapes, near: a.page.strokes });
     if (!shape) return;
     const p = a.stroke.p;
     let sum = 0;

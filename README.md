@@ -61,10 +61,13 @@ pad.onChange(() => save(stringify(pad.pages)));
   rectangle, a triangle or another four-sided figure, with a tick of the vibrator and a short glow (not fading with
   reduced motion). Until the pen lifts the shape follows it: a line's end stays under the pen, a closed shape turns
   and grows or shrinks about its center (a rectangle or ellipse keeps square to the page within a few degrees). A
-  stroke that is none of these (a scribble, a spiral, an arc, a heart) stays as drawn, and so do small loops (under 40
-  units: letters). Without the hold nothing changes. A shape is an ordinary stroke (its outline as points), so files,
-  sync, the eraser, the lasso and export treat it like any other; one undo brings back the stroke as drawn, the next
-  removes it. `shapes: false` keeps only the straight line, made from any stroke held still.
+  stroke that is none of these (a scribble, a spiral, an arc, a heart) stays as drawn. Loops lean to circles: one
+  stays an ellipse only when it is big and clearly skewed (over 120 units long, its axes' ratio under 0.65). Letters
+  stay letters: a loop must be at least 30 units across and 1.8 times the height of the writing on the page, and a
+  narrow loop under 64 units (a 0, an O) never snaps. Without the hold nothing changes. A shape is an ordinary stroke
+  (its outline as points), so files, sync, the eraser, the lasso and export treat it like any other; one undo brings
+  back the stroke as drawn, the next removes it. `shapes: false` keeps only the straight line, made from any stroke
+  held still.
 - **A page's picture:** `pad.setBackground({ src, w, h })` puts a picture at the first page's top left, under the
   ink: the problem being worked on, to write next to and over. It is part of the document (the page's `bg`), so every
   device shows the same pixels at the same units and ink drawn on one lines up with it on all of them. Make it once
