@@ -17,8 +17,9 @@
  *       buttonToggles: a press of the stylus side button over the paper switches the eraser on and off (for Android
  *         WebView hosts, which can't tell a held button's touch from a hover; see below)
  *       material: an HTML string or a Node printed at the top of the first page (the problem, its figure, its options):
- *         laid out at `materialWidth` CSS px (default 640) and scaled with the page like the ink, so writing next to
- *         it lines up on every device and at every zoom. It sits under the ink and is not part of the document: the
+ *         laid out at `materialWidth` CSS px (default 640), shown `materialSize` of the page's width (default 1; less
+ *         leaves room to write beside it, from the left edge) and scaled with the page like the ink, so writing next
+ *         to it lines up on every device and at every zoom. It sits under the ink and is not part of the document: the
  *         pen and the eraser never touch it, and it is not in pad.images() or pad.svg(). The first page grows to
  *         leave room under it (materialRoom units, default 480; a change, so a synced document keeps the height)
  *       chrome: 'full' (default) | 'compact': full screen's chrome. 'full' puts a row with the header and Done above
@@ -157,8 +158,11 @@ export function widthOf(prefs, hl) {
   return sizes[hl ? prefs?.hlSize : prefs?.size] ?? sizes[1];
 }
 
-/** A material laid out `px` CSS px tall at `materialWidth` px wide, in page units (the page is WIDTH units wide). */
-export const materialUnits = (px, materialWidth = 640) => Math.ceil((Math.max(0, px) * WIDTH) / materialWidth);
+/**
+ * A material laid out `px` CSS px tall at `materialWidth` px wide and shown `size` of the page's width (0–1), in page
+ * units (the page is WIDTH units wide).
+ */
+export const materialUnits = (px, materialWidth = 640, size = 1) => Math.ceil((Math.max(0, px) * WIDTH * size) / materialWidth);
 /** The least height of the first page under a material `units` tall: room to write under it, on the 40-unit ruling. */
 export const roomFor = (units, room = 480) => Math.min(MAX_H, Math.ceil((units + room) / 40) * 40);
 
@@ -187,7 +191,7 @@ export function penSeen(prefsKey = 'ink.prefs') {
   }
 }
 
-export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null, buttonToggles = false, chrome = 'full', material = null, materialWidth = 640, materialRoom = 480 } = {}) {
+export function createPad({ pages: initial = null, label = 'Paper', header = null, prefsKey = 'ink.prefs', onFull = null, history: useHistory = true, sheet: ownSheet = null, fullHost = null, buttonToggles = false, chrome = 'full', material = null, materialWidth = 640, materialSize = 1, materialRoom = 480 } = {}) {
   const compact = chrome === 'compact';
   const readPrefs = () => {
     try {
@@ -384,7 +388,8 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   const node = el('section', { class: ['ink', compact && 'ink-compact'], 'aria-label': label, tabindex: '-1' }, head, bar, scroller);
   const marker = document.createComment('paper');
   // printed under the ink on the first page (never part of the document)
-  const matNode = material ? el('div', { class: 'ink-material', 'aria-hidden': 'true', style: { width: `${materialWidth}px` } }) : null;
+  const matShare = Math.min(1, Math.max(0.2, Number(materialSize) || 1));
+  const matNode = material ? el('div', { class: ['ink-material', matShare < 1 && 'is-part'], 'aria-hidden': 'true', style: { width: `${materialWidth}px` } }) : null;
   if (matNode) {
     if (typeof material === 'string') matNode.innerHTML = material;
     else matNode.append(material);
@@ -576,7 +581,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     const changed = Math.abs(next - scale) > 1e-4;
     scale = next;
     node.style.setProperty('--ink-unit', `${scale}px`);
-    if (matNode) matNode.style.transform = `scale(${(WIDTH * scale) / materialWidth})`;
+    if (matNode) matNode.style.transform = `scale(${(WIDTH * scale * matShare) / materialWidth})`;
     for (const pg of pages) {
       if (changed) dirty.add(pg);
       sizePage(pg);
@@ -1095,7 +1100,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   /** The first page keeps room under the material: grown (a change) when it is shorter. */
   function roomForMaterial() {
     if (!matNode || destroyed || active) return;
-    matH = materialUnits(matNode.offsetHeight, materialWidth);
+    matH = materialUnits(matNode.offsetHeight, materialWidth, matShare);
     const need = roomFor(matH, materialRoom);
     const first = pages[0];
     if (!matH || !first || first.h >= need) return;

@@ -59,6 +59,8 @@ export interface PadOptions {
    */
   material?: string | Node | null;
   materialWidth?: number;
+  /** the share of the page's width the material takes (0.2–1, default 1), from the left edge */
+  materialSize?: number;
   materialRoom?: number;
 }
 
@@ -97,7 +99,7 @@ export function penSeen(prefsKey?: string): boolean;
 export function widthOf(prefs: PadPrefs | null | undefined, hl: boolean): number;
 /** A screen point (client px) in page units, from where the page's canvas shows (`rect`) and its height in units. */
 /** A material `px` CSS px tall at `materialWidth` px wide, in page units. */
-export function materialUnits(px: number, materialWidth?: number): number;
+export function materialUnits(px: number, materialWidth?: number, size?: number): number;
 /** The first page's least height under a material `units` tall. */
 export function roomFor(units: number, room?: number): number;
 export function toUnits(x: number, y: number, rect: { left: number; top: number; width: number; height: number }, h: number): [number, number];

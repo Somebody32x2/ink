@@ -70,6 +70,7 @@ test('material: its height in page units scales with its layout width; the first
   assert.equal(materialUnits(320, 640), WIDTH / 2);
   assert.equal(materialUnits(321, 640), Math.ceil((321 * WIDTH) / 640));
   assert.equal(materialUnits(0), 0);
+  assert.equal(materialUnits(320, 640, 0.5), WIDTH / 4, 'shown at half the page: half as tall in units');
   assert.equal(materialUnits(-5), 0);
   // on the 40-unit ruling, with the room below
   assert.equal(roomFor(500, 480), 1000);

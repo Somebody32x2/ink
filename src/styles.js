@@ -104,6 +104,7 @@ export const css = `
   background: var(--ink-surface); border-bottom: 1px dashed var(--ink-line-strong); color: var(--ink-emph);
   font: 15px/1.5 var(--ink-font); overflow-wrap: anywhere; pointer-events: none; user-select: none; -webkit-user-select: none;
 }
+.ink-material.is-part { border-right: 1px dashed var(--ink-line-strong); border-bottom-right-radius: 12px; }
 .ink-material > :first-child { margin-top: 0; }
 .ink-material > :last-child { margin-bottom: 0; }
 .ink-tag { position: absolute; right: 10px; bottom: 6px; font: 11px var(--ink-mono); color: var(--ink-faint); pointer-events: none; }
