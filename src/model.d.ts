@@ -36,6 +36,9 @@ export interface Page {
   h: number;
   strokes: Stroke[];
   bg?: Background;
+  /** left edge (≤ 0) and width of a page widened sideways; left out: 0 and WIDTH */
+  x?: number;
+  w?: number;
 }
 
 export interface FilePage {
@@ -64,6 +67,15 @@ export const WIDTH: number;
 export const PAGE_H: number;
 export const GROW_H: number;
 export const MAX_H: number;
+/** the widest a page gets; what one widening adds */
+export const MAX_W: number;
+export const WIDEN: number;
+/** A page's extent across as read (clamped; defaults left out). */
+export function readExtent(raw: unknown): { x?: number; w?: number };
+/** Where a page spans across, [left, right] in units. */
+export function extentOf(page: { x?: number; w?: number }): [number, number];
+/** Every page's extent joined. */
+export function spanOf(pages: { x?: number; w?: number }[]): [number, number];
 export const SIZES: number[];
 export const HL_SIZES: number[];
 export const HL_ALPHA: number;

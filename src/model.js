@@ -3,10 +3,12 @@
  * pages into images. No DOM.
  *
  * Coordinates are page units: a page is WIDTH units wide whatever its size on screen, so ink keeps its place
- * when the view is resized or zoomed. y grows down; a page is `h` units tall and may grow.
+ * when the view is resized or zoomed. y grows down; a page is `h` units tall and may grow. A page may also be made
+ * wider, on either side: `x` (≤ 0) is its left edge and `w` its width, so it spans [x, x + w], which always holds
+ * [0, WIDTH]; widening on the left lowers x, so nothing on the page moves (its picture stays at 0, 0).
  *
  * In memory (what every function here takes):
- *   page   { id, h, strokes, bg? }
+ *   page   { id, h, strokes, bg?, x?, w? }   x / w: left out while the page is [0, WIDTH]
  *   bg     { src, w, h }: a picture printed at the page's top left, under the ink, `w` × `h` units (the problem being
  *          worked on, rendered once by material.js so every device shows the same pixels); src a data: URL
  *   stroke { id, c, w, p, k? }
@@ -17,13 +19,15 @@
  *
  * File format (`ink` version 1), what parse() reads and stringify() writes, one stroke per line so it diffs well:
  *   {"ink":1,"width":1000,"pages":[
- *   {"id":"k3f9qa","h":720,"bg":{"src":"data:image/webp;base64,…","w":620,"h":540},"strokes":[
+ *   {"id":"k3f9qa","h":720,"x":-480,"w":1960,"bg":{"src":"data:image/webp;base64,…","w":620,"h":540},"strokes":[
  *   {"id":"x81c0d","c":0,"w":2.6,"p":[1000,2000,50,1012,2003,55]},
  *   …]}]}
  *   p holds integers: x and y in tenths of a unit, pressure in hundredths. Readers ignore fields they don't know.
  *
  *   uid()                                  a short random id (pages and strokes)
  *   readBg(raw) → bg | null                a page's picture as read from a file or an operation (null: none or bad)
+ *   readExtent(raw) → { x?, w? }           a page's extent across as read (clamped; the defaults left out)
+ *   extentOf(page) → [left, right]         where a page spans across, in units; spanOf(pages): every page's, joined
  *   blankPage(h?, id?) → page
  *   parse(text | object | '' | null) → pages   tolerant: '' or nothing is one blank page; bad strokes are dropped
  *   stringify(pages) → text                toJSON(pages) → the same as an object
@@ -44,6 +48,9 @@ export const WIDTH = 1000;
 export const PAGE_H = 720;
 export const GROW_H = 480;
 export const MAX_H = 6000;
+/** The widest a page gets, and what one widening adds (a multiple of the 40-unit ruling, so it lines up). */
+export const MAX_W = 4000;
+export const WIDEN = 480;
 /** Pen sizes in units (fine, medium, bold); highlighter widths. */
 export const SIZES = [1.6, 2.6, 4.2];
 export const HL_SIZES = [10, 16, 26];
@@ -80,6 +87,26 @@ export function readBg(raw) {
   return { src: raw.src, w: Math.min(WIDTH, w), h: Math.min(MAX_H, h) };
 }
 
+/** A page's extent across ({ x, w }, from a file or an operation): x ≤ 0, x + w ≥ WIDTH, w ≤ MAX_W; defaults left out. */
+export function readExtent(raw) {
+  const x = Math.max(WIDTH - MAX_W, Math.min(0, Math.round(Number(raw?.x) || 0)));
+  const w = Math.max(WIDTH - x, Math.min(MAX_W, Math.round(Number(raw?.w) || WIDTH)));
+  return { ...(x ? { x } : {}), ...(w !== WIDTH ? { w } : {}) };
+}
+
+export const extentOf = (pg) => [pg.x ?? 0, (pg.x ?? 0) + (pg.w ?? WIDTH)];
+
+export function spanOf(pages) {
+  let left = 0;
+  let right = WIDTH;
+  for (const pg of pages) {
+    const [l, r] = extentOf(pg);
+    left = Math.min(left, l);
+    right = Math.max(right, r);
+  }
+  return [left, right];
+}
+
 const isColor = (c) => (Number.isInteger(c) && c >= 0 && c < PALETTE.length) || (typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c));
 
 /** Pages read from a document (text or parsed), dropping anything malformed. Nothing at all: one blank page. */
@@ -101,6 +128,7 @@ export function parse(input) {
       return {
         id: typeof pg.id === 'string' && pg.id ? pg.id : uid(),
         h: Math.min(MAX_H, Math.max(120, Number(pg.h) || PAGE_H)),
+        ...readExtent(pg),
         strokes: pg.strokes.filter((s) => s && Array.isArray(s.p) && s.p.length >= 3 && s.p.length % 3 === 0).map(readStroke),
         ...(bg ? { bg } : {}),
       };
@@ -130,11 +158,13 @@ export function writeStroke(s) {
   return { id: s.id, c: s.c, w: s.w, p, ...(s.k === 1 ? { k: 1 } : {}) };
 }
 
-export const toJSON = (pages) => ({ ink: 1, width: WIDTH, pages: pages.map((pg) => ({ id: pg.id, h: pg.h, ...(pg.bg ? { bg: pg.bg } : {}), strokes: pg.strokes.map(writeStroke) })) });
+export const toJSON = (pages) => ({ ink: 1, width: WIDTH, pages: pages.map((pg) => ({ id: pg.id, h: pg.h, ...readExtent(pg), ...(pg.bg ? { bg: pg.bg } : {}), strokes: pg.strokes.map(writeStroke) })) });
 
 export function stringify(pages) {
   const body = pages.map((pg) => {
-    const head = `{"id":${JSON.stringify(pg.id)},"h":${pg.h},${pg.bg ? `"bg":${JSON.stringify(pg.bg)},` : ''}"strokes":[`;
+    const ext = readExtent(pg);
+    const across = `${ext.x !== undefined ? `"x":${ext.x},` : ''}${ext.w !== undefined ? `"w":${ext.w},` : ''}`;
+    const head = `{"id":${JSON.stringify(pg.id)},"h":${pg.h},${across}${pg.bg ? `"bg":${JSON.stringify(pg.bg)},` : ''}"strokes":[`;
     return pg.strokes.length ? `${head}\n${pg.strokes.map((s) => JSON.stringify(writeStroke(s))).join(',\n')}]}` : `${head}]}`;
   });
   return `{"ink":1,"width":${WIDTH},"pages":[\n${body.join(',\n')}]}`;
@@ -371,10 +401,11 @@ export function imagePlan(pages, { maxEdge = 1568, maxImages = 6, scale = 1.4, m
     const all = [inkBounds(page), ...more].filter(Boolean);
     if (!all.length) return;
     const b = all.reduce((u, x) => [Math.min(u[0], x[0]), Math.min(u[1], x[1]), Math.max(u[2], x[2]), Math.max(u[3], x[3])]);
+    const [left, right] = extentOf(page);
     inked.push({
       index,
-      x0: Math.max(0, b[0] - margin),
-      x1: Math.min(WIDTH, b[2] + margin),
+      x0: Math.max(left, b[0] - margin),
+      x1: Math.min(right, b[2] + margin),
       y0: Math.max(0, b[1] - margin),
       y1: Math.min(page.h ?? Infinity, b[3] + margin),
       boxes: [...page.strokes.map(strokeBox), ...more],
@@ -428,9 +459,10 @@ export function toSVG(pages, { colors = printColor, margin = 16 } = {}) {
   for (const page of pages) {
     const b = inkBounds(page);
     if (!b) continue;
-    const x0 = Math.max(0, b[0] - margin);
+    const [left, right] = extentOf(page);
+    const x0 = Math.max(left, b[0] - margin);
     const y0 = Math.max(0, b[1] - margin);
-    const w = Math.ceil(Math.min(WIDTH, b[2] + margin) - x0);
+    const w = Math.ceil(Math.min(right, b[2] + margin) - x0);
     const h = Math.ceil(b[3] + margin - y0);
     const paths = byLayer(page.strokes).map((s) => {
       let avg = 0;

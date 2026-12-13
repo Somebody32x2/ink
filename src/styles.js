@@ -101,7 +101,7 @@ export const css = `
   position: relative; box-sizing: border-box; width: 100%; min-height: 120px; border: 1px solid var(--ink-line-strong); border-radius: var(--ink-radius);
   background-color: var(--ink-surface);
   background-image: linear-gradient(var(--ink-rule) 1px, transparent 1px), linear-gradient(90deg, var(--ink-rule) 1px, transparent 1px);
-  background-size: calc(var(--ink-unit, 1px) * 40) calc(var(--ink-unit, 1px) * 40); background-position: -1px -1px;
+  background-size: calc(var(--ink-unit, 1px) * 40) calc(var(--ink-unit, 1px) * 40); background-position: calc(var(--ink-ox, 0px) - 1px) -1px;
   overflow: hidden; cursor: crosshair;
   /* a finger scrolls; the stylus never does (pad.js cancels its touches) */
   touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
@@ -109,7 +109,7 @@ export const css = `
 .ink[data-sheet='lines'] .ink-page { background-image: linear-gradient(var(--ink-rule) 1px, transparent 1px); }
 .ink[data-sheet='dots'] .ink-page {
   background-image: radial-gradient(circle, var(--ink-line-strong) calc(var(--ink-unit, 1px) * 1.6), transparent calc(var(--ink-unit, 1px) * 1.6 + 0.5px));
-  background-position: calc(var(--ink-unit, 1px) * -20) calc(var(--ink-unit, 1px) * -20);
+  background-position: calc(var(--ink-ox, 0px) + var(--ink-unit, 1px) * -20) calc(var(--ink-unit, 1px) * -20);
 }
 .ink[data-sheet='plain'] .ink-page { background-image: none; }
 .ink.finger-draws .ink-page, .ink.pen-near .ink-page { touch-action: none; }
@@ -122,7 +122,12 @@ export const css = `
 .ink-bg[hidden] { display: none; }
 .ink-tag { position: absolute; right: 10px; bottom: 6px; font: 11px var(--ink-mono); color: var(--ink-faint); pointer-events: none; }
 .ink-btn.ink-remove { position: absolute; top: 6px; right: 6px; min-width: 36px; min-height: 36px; background: var(--ink-surface); }
+/* 'Add a page', and in full screen 'Wider on the left / right' at its sides */
+.ink-addrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ink-add { justify-self: start; }
+.ink.is-full .ink-addrow { position: sticky; left: 16px; justify-content: space-between; }
+.ink-widen.is-left { order: -1; }
+.ink-widen.is-right { order: 1; }
 
 /* the lasso's selection: drag inside to move, the corner handle resizes, the bar acts on it */
 .ink-sel { position: absolute; z-index: 2; border: 1.5px dashed var(--ink-accent); border-radius: 6px; background: color-mix(in srgb, var(--ink-accent) 6%, transparent); cursor: move; touch-action: none; }

@@ -201,3 +201,38 @@ test('a page picture survives the file format and the operations, and reaches a 
   apply(theirs, diff(snap2, mine));
   assert.equal(theirs[0].bg, undefined);
 });
+
+test('a page widened on either side keeps its strokes and picture where they were, in the file and across devices', async () => {
+  const { parse, stringify, toJSON, readExtent, extentOf, spanOf, imagePlan, WIDEN, MAX_W } = await import('../src/model.js');
+  const { snapshot, diff, apply } = await import('../src/ops.js');
+  const left = { id: 'l', c: 0, w: 2, p: [-300, 100, 0.5, -250, 120, 0.5] };
+  const pages = [{ id: 'p1', h: 720, x: -WIDEN, w: 1000 + 2 * WIDEN, strokes: [left], bg: { src: 'data:image/png;base64,iVBO', w: 620, h: 400 } }];
+  const back = parse(stringify(pages));
+  assert.deepEqual(extentOf(back[0]), [-480, 1480]);
+  assert.deepEqual(back[0].strokes[0].p, left.p, 'a stroke left of the old edge keeps its (negative) units');
+  assert.deepEqual(parse(toJSON(pages))[0].bg, pages[0].bg);
+  // an old document has no extent: [0, WIDTH], and nothing more is written
+  assert.deepEqual(extentOf(parse('')[0]), [0, 1000]);
+  assert.ok(!stringify(parse('')).includes('"x"'));
+  // clamped: x never right of 0, the page always holds [0, WIDTH], never wider than MAX_W
+  assert.deepEqual(readExtent({ x: 50, w: 10 }), {});
+  assert.deepEqual(readExtent({ x: -99999, w: 99999 }), { x: 1000 - MAX_W, w: MAX_W });
+  assert.deepEqual(spanOf([{ x: -480 }, { w: 1480 }]), [-480, 1480]);
+  // the widening reaches another device through the page list, and an image crops to ink in the new paper
+  const mine = [{ id: 'p1', h: 720, strokes: [] }];
+  const theirs = [{ id: 'p1', h: 720, strokes: [] }];
+  const snap = snapshot(mine);
+  Object.assign(mine[0], { x: -480, w: 1480 });
+  mine[0].strokes.push(left);
+  apply(theirs, JSON.parse(JSON.stringify(diff(snap, mine))));
+  assert.deepEqual(extentOf(theirs[0]), [-480, 1000]);
+  assert.deepEqual(theirs[0].strokes[0].p, left.p);
+  const tile = imagePlan(theirs).tiles[0];
+  assert.ok(tile.x < -300 && tile.x >= -480, 'the image includes the paper added on the left');
+  // and back to the plain page (an undo)
+  const snap2 = snapshot(mine);
+  delete mine[0].x;
+  delete mine[0].w;
+  apply(theirs, diff(snap2, mine));
+  assert.deepEqual(extentOf(theirs[0]), [0, 1000]);
+});

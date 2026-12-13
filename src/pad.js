@@ -25,7 +25,9 @@
  *         Escape closes it) and Done at its end. In place both are the same.
  *       shapes: a stroke held still at its end becomes the shape it was drawn as (default true; shapes.js); false
  *         keeps only the straight line, made from any stroke held still (the snap before shapes)
- *   pad.node              toolbar + pages + 'Add a page' (inject the styles once with injectStyles(), styles.js)
+ *   pad.node              toolbar + pages + 'Add a page' (and, in full screen, 'Wider on the left / right': the
+ *                         pages grow sideways by WIDEN units, an undoable change; x / w of the model, synced; the view
+ *                         keeps its place and pans across) (inject the styles once with injectStyles(), styles.js)
  *   pad.pages             the live pages (read; change them only through the pad)
  *   pad.hasInk            any stroke on any page
  *   pad.version           bumped on every change
@@ -91,7 +93,7 @@
  * choices; nextInCycle(list, current).
  */
 import {
-  WIDTH, GROW_H, parse, readBg, MAX_H, SIZES, HL_SIZES, HL_ALPHA, PALETTE, uid, blankPage, addPoint, strokeBox, hitStroke,
+  WIDTH, GROW_H, parse, readBg, readExtent, spanOf, WIDEN, MAX_W, MAX_H, SIZES, HL_SIZES, HL_ALPHA, PALETTE, uid, blankPage, addPoint, strokeBox, hitStroke,
   traceStroke, imagePlan, unionBox, inLasso, moved, byLayer, printColor, toSVG, widthAt,
 } from './model.js';
 import { apply as applyOps } from './ops.js';
@@ -143,6 +145,8 @@ const PATHS = {
   slash: 'M4 4l16 16',
   chevron: 'M7 10l5 5 5-5',
   plus: 'M12 5v14M5 12h14',
+  wideLeft: 'M19.5 4.5v15M10 8l-4 4 4 4M6 12h10',
+  wideRight: 'M4.5 4.5v15M14 8l4 4-4 4M18 12H8',
   minus: 'M5 12h14',
   cross: 'M7 7l10 10M17 7L7 17',
   grid: 'M4.5 4.5h15v15h-15zM4.5 9.5h15M4.5 14.5h15M9.5 4.5v15M14.5 4.5v15',
@@ -326,10 +330,11 @@ export function buttonWatch({ gap = DOUBLE_MS, flicker = FLICKER_MS, triple = fa
 /**
  * A point on screen (client px) in page units. `rect` is where the page's canvas shows now (getBoundingClientRect:
  * it already holds the zoom, the scroll, a pinch's transform and the border), `h` the page's height in units: the
- * canvas is stretched over that box, so this is exactly where ink drawn at the result appears.
+ * canvas is stretched over that box, so this is exactly where ink drawn at the result appears. A widened page's
+ * canvas spans [left, left + span] units across (model.js spanOf).
  */
-export function toUnits(x, y, rect, h) {
-  return [((x - rect.left) * WIDTH) / rect.width, ((y - rect.top) * h) / rect.height];
+export function toUnits(x, y, rect, h, span = WIDTH, left = 0) {
+  return [left + ((x - rect.left) * span) / rect.width, ((y - rect.top) * h) / rect.height];
 }
 
 // ---------------------------------------------------------------- the pad
@@ -393,6 +398,8 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   let zoom = 1; // full screen only
   let fullZoom = 1; // kept between visits to full screen
   let scale = 0; // css px per unit
+  let left = 0; // the pages' extent across (model.js spanOf): the canvases span [left, right] units
+  let right = WIDTH;
   let edge = 0; // a page's top and bottom borders, px
   let penAt = -Infinity; // last time the stylus was near the paper
   /**
@@ -639,7 +646,9 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   const liveG = live.getContext('2d', { desynchronized: true }) ?? live.getContext('2d');
   const sheets = el('div', { class: 'ink-sheets' });
   const addBtn = el('button', { type: 'button', class: 'ink-btn ink-quiet ink-add', onclick: () => addPage() }, icon('plus'), el('span', { text: 'Add a page' }));
-  const scroller = el('div', { class: 'ink-scroll' }, sheets, addBtn, flashNode);
+  const widenBtn = (side) => el('button', { type: 'button', class: `ink-btn ink-quiet ink-widen ink-fullonly is-${side}`, title: `More paper on the ${side}`, onclick: () => widen(side) }, icon(side === 'left' ? 'wideLeft' : 'wideRight'), el('span', { text: `Wider on the ${side}` }));
+  const addRow = el('div', { class: 'ink-addrow' }, widenBtn('left'), addBtn, widenBtn('right'));
+  const scroller = el('div', { class: 'ink-scroll' }, sheets, addRow, flashNode);
   const node = el('section', { class: ['ink', compact && 'ink-compact'], 'aria-label': label, tabindex: '-1' }, head, bar, scroller);
   const marker = document.createComment('paper');
 
@@ -792,7 +801,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   function sizePage(pg) {
     const v = views.get(pg);
     if (!v || !scale) return;
-    const cssW = WIDTH * scale;
+    const cssW = (right - left) * scale;
     const cssH = pg.h * scale;
     v.node.style.height = `${cssH + edge}px`; // border-box: the canvas gets cssH
     paintBg(v);
@@ -817,32 +826,41 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       return;
     }
     if (v.bgImg.getAttribute('src') !== bg.src) v.bgImg.src = bg.src;
+    v.bgImg.style.left = `${-left * scale}px`;
     v.bgImg.style.width = `${bg.w * scale}px`;
     v.bgImg.style.height = `${bg.h * scale}px`;
   }
 
-  /** In full screen the pages fill the screen's width at 100 %, times the zoom. */
+  /** In full screen WIDTH units fill the screen's width at 100 %, times the zoom; a widened page pans across. */
   function applyWidth() {
     if (!full) {
       sheets.style.width = '';
+      addRow.style.width = '';
       return;
     }
     const cs = getComputedStyle(scroller);
     const inner = scroller.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    sheets.style.width = `${Math.max(200, inner) * zoom}px`;
+    sheets.style.width = `${(Math.max(200, inner) * zoom * (right - left)) / WIDTH}px`;
+    // the row under the pages stays on screen as they pan across (sticky, as wide as the view)
+    addRow.style.width = `${Math.max(200, inner)}px`;
   }
 
   /** The scale comes from a page's inside (its canvas), borders aside, so ink, input and selection agree. */
   function layout() {
+    const was = left;
+    [left, right] = spanOf(pages);
     applyWidth();
     const first = views.get(pages[0])?.node;
     const width = first ? first.clientWidth : sheets.clientWidth;
     if (!width) return;
     edge = first ? first.offsetHeight - first.clientHeight : 0;
-    const next = width / WIDTH;
-    const changed = Math.abs(next - scale) > 1e-4;
+    const next = width / (right - left);
+    const changed = Math.abs(next - scale) > 1e-4 || was !== left;
     scale = next;
+    // widened on the left (here or on another device): what was in view stays in view
+    if (full && was !== left) scroller.scrollLeft += (was - left) * scale;
     node.style.setProperty('--ink-unit', `${scale}px`);
+    node.style.setProperty('--ink-ox', `${-left * scale}px`);
     for (const pg of pages) {
       if (changed) dirty.add(pg);
       sizePage(pg);
@@ -869,6 +887,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, canvas.width, canvas.height);
     const s = scale * ratio;
+    g.setTransform(1, 0, 0, 1, -left * s, 0);
     const skip = active && (active.kind === 'move' || active.kind === 'scale') && active.page === pg ? new Set(sel.strokes) : null;
     for (const stroke of byLayer(pg.strokes)) if (!skip?.has(stroke)) traceStroke(g, stroke, { scale: s, color: colorOf(stroke.c) });
   }
@@ -898,7 +917,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       y1 = y0 + (y1 - y0) * active.s;
     }
     Object.assign(selBox.style, {
-      left: `${(x0 - SEL_PAD) * scale}px`,
+      left: `${(x0 - SEL_PAD - left) * scale}px`,
       top: `${(y0 - SEL_PAD) * scale}px`,
       width: `${(x1 - x0 + 2 * SEL_PAD) * scale}px`,
       height: `${(y1 - y0 + 2 * SEL_PAD) * scale}px`,
@@ -939,7 +958,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     if (!sel) return;
     const page = sel.page;
     const [, , x1, y1] = sel.box;
-    const dx = x1 + 24 < WIDTH ? 24 : -24;
+    const dx = x1 + 24 < right ? 24 : -24;
     const dy = y1 + 24 < page.h ? 24 : -24;
     const copies = sel.strokes.map((s) => ({ id: uid(), c: s.c, w: s.w, ...(s.k === 1 ? { k: 1 } : {}), p: moved(s, { dx, dy }).p }));
     const op = { t: 'add', page, strokes: copies };
@@ -1195,7 +1214,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     doubleClick(mode, true);
   }
   // where the canvas shows now, not at pointerdown: the paper may scroll or zoom under a stroke
-  const unitsAt = (ev, v, rect = v.canvas.getBoundingClientRect()) => toUnits(ev.clientX, ev.clientY, rect, v.page.h);
+  const unitsAt = (ev, v, rect = v.canvas.getBoundingClientRect()) => toUnits(ev.clientX, ev.clientY, rect, v.page.h, right - left, left);
 
   function onDown(e) {
     if (destroyed || e.target.closest(CONTROLS)) return;
@@ -1368,7 +1387,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       draftSoon();
     } else if (a.kind === 'move') {
       const [x0, y0, x1, y1] = sel.box;
-      a.dx = clamp(a.at[0] - a.start[0], -x0, WIDTH - x1);
+      a.dx = clamp(a.at[0] - a.start[0], left - x0, right - x1);
       a.dy = clamp(a.at[1] - a.start[1], -y0, MAX_H - y1);
       placeSelection();
     } else if (a.kind === 'scale') {
@@ -1376,7 +1395,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
       const w = Math.max(1, x1 - x0);
       const h = Math.max(1, y1 - y0);
       const s = Math.max((a.at[0] - x0) / w, (a.at[1] - y0) / h);
-      a.s = clamp(s, 0.2, Math.min((WIDTH - x0) / w, (MAX_H - y0) / h, 5));
+      a.s = clamp(s, 0.2, Math.min((right - x0) / w, (MAX_H - y0) / h, 5));
       placeSelection();
     }
   }
@@ -1544,7 +1563,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   function drawStrokeOn(pg, stroke) {
     const v = views.get(pg);
     if (!v || dirty.has(pg)) return;
-    v.g.setTransform(1, 0, 0, 1, 0, 0);
+    v.g.setTransform(1, 0, 0, 1, -left * scale * v.ratio, 0);
     traceStroke(v.g, stroke, { scale: scale * v.ratio, color: colorOf(stroke.c) });
   }
 
@@ -1565,6 +1584,7 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     if (!a) return;
     clearLive();
     const s = scale * a.view.ratio;
+    liveG.setTransform(1, 0, 0, 1, -left * s, 0);
     const accent = getComputedStyle(node).getPropertyValue('--ink-accent').trim() || '#1f6c9f';
     if (a.kind === 'erase') {
       liveG.strokeStyle = colorOf(0);
@@ -1659,6 +1679,15 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
         else pages.splice(op.index, 1);
         renderPages();
         break;
+      case 'extent':
+        op.pages.forEach((pg, i) => {
+          delete pg.x;
+          delete pg.w;
+          Object.assign(pg, back ? op.before[i] : op.after[i]);
+          dirty.add(pg);
+        });
+        renderPages();
+        break;
     }
   }
 
@@ -1687,13 +1716,36 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
     clearSelection();
     // the first page's picture stays: it is the problem, not the writing
     const bg = pages[0]?.bg;
-    const op = { t: 'clear', before: pages, after: [bg ? { ...blankPage(roomFor(bg.h, materialRoom)), bg } : blankPage()] };
+    const op = { t: 'clear', before: pages, after: [{ ...(bg ? { ...blankPage(roomFor(bg.h, materialRoom)), bg } : blankPage()), ...across() }] };
     apply(op, false);
     record(op);
   }
 
+  /** The pages' extent across as a page's x / w: what a new page gets, so every page stays as wide. */
+  const across = () => {
+    const [l, r] = spanOf(pages);
+    return readExtent({ x: l, w: r - l });
+  };
+
+  /** The pages grow sideways by WIDEN units on one side (all of them, so they stay as wide); undoable. */
+  function widen(side) {
+    if (active) return;
+    const [l, r] = spanOf(pages);
+    if (r - l + WIDEN > MAX_W) {
+      flash('As wide as a page gets');
+      return;
+    }
+    const after = readExtent({ x: side === 'left' ? l - WIDEN : l, w: r - l + WIDEN });
+    const op = { t: 'extent', pages: pages.slice(), before: pages.map((pg) => readExtent(pg)), after: pages.map(() => after) };
+    clearSelection();
+    apply(op, false);
+    record(op);
+    // the new paper comes into view (widening on the left already kept the old view where it was)
+    requestAnimationFrame(() => scroller.scrollTo({ left: side === 'left' ? 0 : scroller.scrollWidth, behavior: 'smooth' }));
+  }
+
   function addPage() {
-    const op = { t: 'addPage', index: pages.length, page: blankPage() };
+    const op = { t: 'addPage', index: pages.length, page: { ...blankPage(), ...across() } };
     apply(op, false);
     record(op);
     requestAnimationFrame(() => views.get(op.page)?.node.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
@@ -1802,6 +1854,11 @@ export function createPad({ pages: initial = null, label = 'Paper', header = nul
   };
   const TOOL_KEYS = { p: 'pen', h: 'hl', e: 'eraser', l: 'lasso' };
   const onKey = (e) => {
+    // typing in a field of the header (a host's answer box): the letters and digits are the field's, not shortcuts
+    if (e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) {
+      if (full) e.stopPropagation();
+      return;
+    }
     const wasFull = full;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key;

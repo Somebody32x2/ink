@@ -152,4 +152,5 @@ export function widthOf(prefs: PadPrefs | null | undefined, hl: boolean): number
 /** A screen point (client px) in page units, from where the page's canvas shows (`rect`) and its height in units. */
 /** A page's least height under a picture `units` tall. */
 export function roomFor(units: number, room?: number): number;
-export function toUnits(x: number, y: number, rect: { left: number; top: number; width: number; height: number }, h: number): [number, number];
+/** span / left: a widened page's canvas spans [left, left + span] units (model spanOf). */
+export function toUnits(x: number, y: number, rect: { left: number; top: number; width: number; height: number }, h: number, span?: number, left?: number): [number, number];

@@ -3,14 +3,15 @@
  * other clients. Strokes and pages are addressed by id, so operations from two devices commute (except two edits of
  * the same stroke, where the later one wins).
  *
- *   { t: 'pages', pages: [{ id, h }] }       the page list in order: a new id is a blank page, a missing one goes
+ *   { t: 'pages', pages: [{ id, h, x?, w? }] }   the page list in order, with each page's height and extent across
+ *                                            (model.js readExtent; left out: [0, WIDTH]): a new id is a blank page, a missing one goes
  *   { t: 'add', page, strokes: [stroke] }    appended to the page (a stroke whose id is there already is replaced)
  *   { t: 'set', strokes: [stroke] }          replaced in place, by id (one not there is dropped)
  *   { t: 'del', ids: [id] }                  removed wherever they are
  *   { t: 'bg', page, bg }                    the page's picture (model.js bg; null removes it)
  *   strokes in the file's form (model.js writeStroke: integer points)
  *
- *   snapshot(pages) → snap        what diff compares against: page ids, heights and pictures, and each stroke's identity
+ *   snapshot(pages) → snap        what diff compares against: page ids, heights, extents and pictures, and each stroke's identity
  *                                 (its point array, color and width: an edit replaces the array)
  *   diff(snap, pages) → ops       what changed since the snapshot, in an order apply() can follow
  *   apply(pages, ops, { read }) → pages   the pages with the operations done (the array and page objects are
@@ -18,20 +19,22 @@
  *                                 stroke into the caller's form: model.js readStroke (default) for a view, identity
  *                                 for a server keeping the file form.
  */
-import { readStroke, writeStroke, readBg } from './model.js';
+import { readStroke, writeStroke, readBg, readExtent } from './model.js';
 
+const pageEntry = (pg) => ({ id: pg.id, h: pg.h, ...readExtent(pg) });
 const bgKey = (bg) => (bg ? `${bg.w}|${bg.h}|${bg.src}` : '');
 
 export function snapshot(pages) {
   const strokes = new Map();
   for (const pg of pages) for (const s of pg.strokes) strokes.set(s.id, { page: pg.id, p: s.p, c: s.c, w: s.w });
-  return { pages: pages.map((pg) => ({ id: pg.id, h: pg.h })), strokes, bgs: new Map(pages.map((pg) => [pg.id, bgKey(pg.bg)])) };
+  return { pages: pages.map(pageEntry), strokes, bgs: new Map(pages.map((pg) => [pg.id, bgKey(pg.bg)])) };
 }
 
 export function diff(snap, pages) {
   const ops = [];
-  const same = snap.pages.length === pages.length && snap.pages.every((pg, i) => pg.id === pages[i].id && pg.h === pages[i].h);
-  if (!same) ops.push({ t: 'pages', pages: pages.map((pg) => ({ id: pg.id, h: pg.h })) });
+  const now = pages.map(pageEntry);
+  const same = snap.pages.length === now.length && snap.pages.every((pg, i) => pg.id === now[i].id && pg.h === now[i].h && pg.x === now[i].x && pg.w === now[i].w);
+  if (!same) ops.push({ t: 'pages', pages: now });
   for (const pg of pages) {
     const key = bgKey(pg.bg);
     if (key !== (snap.bgs?.get(pg.id) ?? '')) ops.push({ t: 'bg', page: pg.id, bg: pg.bg ?? null });
@@ -63,6 +66,9 @@ export function apply(pages, ops, { read = readStroke } = {}) {
       const next = op.pages.filter((x) => x && typeof x.id === 'string').map((x) => {
         const pg = byId.get(x.id) ?? { id: x.id, h: x.h, strokes: [] };
         pg.h = Number(x.h) || pg.h;
+        delete pg.x;
+        delete pg.w;
+        Object.assign(pg, readExtent(x));
         return pg;
       });
       pages.splice(0, pages.length, ...next);

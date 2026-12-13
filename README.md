@@ -40,6 +40,9 @@ pad.onChange(() => save(stringify(pad.pages)));
   - lasso: circle strokes, then drag them, resize them from the corner handle, or delete, duplicate or recolor them;
   - the page fills the screen's width at 100 %; zoom from 50 to 400 % of that (pinch, Ctrl + wheel, buttons); a
     finger pans with momentum;
+  - **Wider on the left / right** (under the pages, beside Add a page) adds 480 units of paper on that side of every
+    page (undoable, synced: the page's `x` / `w`); the view keeps its place and pans across, and the problem's
+    picture and the ink stay where they were;
   - tap two fingers to undo, three to redo;
   - squared, lined, dotted or plain paper from a menu (the device's choice, or the document's with `sheet`); keys
     P / H / E / L choose a tool.
@@ -151,6 +154,8 @@ so a host can test its own event sequences.
   | 4 | yellow | |
 
   Views resolve `--ink-c0` … `--ink-c4`; exported images use fixed print colors.
+- `x` and `w` (optional) widen a page sideways: it spans `[x, x + w]` units, `x` ≤ 0 and `x + w` ≥ 1000 (at most
+  4000 wide). Widening on the left lowers `x`, so nothing moves; strokes there have negative x. Left out: `[0, 1000]`.
 - `bg` (optional) is the page's picture: a `data:` URL (an image) shown at the page's top left, `w` × `h` units,
   under the ink.
 - `w` is the pen size in units. The width at a point is `w × (0.4 + 0.9 × pressure)`.
@@ -184,7 +189,7 @@ the other devices. A receiver needs nothing more than applying `add`, and what i
 Operations address strokes and pages by id, so two devices drawing at once don't lose each other's strokes:
 
 ```js
-{ t: 'pages', pages: [{ id, h }] }   // the page list, in order
+{ t: 'pages', pages: [{ id, h, x, w }] }   // the page list, in order (x / w only on a widened page)
 { t: 'add', page, strokes }         // appended (an id already there is replaced)
 { t: 'set', strokes }               // replaced in place
 { t: 'del', ids }

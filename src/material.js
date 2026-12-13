@@ -8,6 +8,7 @@
  *                `className` (a host's print theme, say: dark text on white, whatever the page's theme)
  *     units      the picture's width on the page, in units (default model.js WIDTH, the whole page)
  *     scale      device pixels per CSS px of the image (default 2: sharp on a tablet)
+ *     settle     ms to wait between decoding the SVG and drawing it (default 250): its embedded fonts load meanwhile
  *     → src: a data: URL (`type`, default image/webp, PNG where the browser can't encode it), w × h in units
  *
  * How: the fonts in use are loaded first (so the layout measured is the one drawn), every element's computed style is
@@ -90,7 +91,7 @@ async function embeddedFonts(families) {
   return out.join('\n');
 }
 
-export async function renderMaterial(content, { width = 640, units = WIDTH, scale = 2, className = '', type = 'image/webp', quality = 0.92 } = {}) {
+export async function renderMaterial(content, { width = 640, units = WIDTH, scale = 2, className = '', type = 'image/webp', quality = 0.92, settle = 250 } = {}) {
   const box = document.createElement('div');
   box.setAttribute('aria-hidden', 'true');
   if (className) box.className = className;
@@ -146,6 +147,9 @@ export async function renderMaterial(content, { width = 640, units = WIDTH, scal
     const img = new Image();
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
     await img.decode();
+    // the image's own fonts (the embedded faces) load after it decodes, and text drawn before they do is blank: give
+    // them a moment (a family the page had not used yet, such as a code listing's, is the one that comes late)
+    await new Promise((r) => setTimeout(r, settle));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(pxW * scale);
     canvas.height = Math.round(pxH * scale);

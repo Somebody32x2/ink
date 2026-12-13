@@ -1,7 +1,7 @@
 import type { FileStroke, Page, Stroke } from './model.js';
 
 export type Op =
-  | { t: 'pages'; pages: { id: string; h: number }[] }
+  | { t: 'pages'; pages: { id: string; h: number; x?: number; w?: number }[] }
   | { t: 'add'; page: string; strokes: FileStroke[] }
   | { t: 'set'; strokes: FileStroke[] }
   | { t: 'del'; ids: string[] }

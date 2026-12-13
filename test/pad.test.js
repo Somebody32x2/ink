@@ -73,3 +73,15 @@ test('a page under a picture leaves room to write under it, on the ruling', () =
   assert.equal(roomFor(0, 0), 0);
   assert.ok(roomFor(MAX_H, 480) <= MAX_H, 'never taller than a page may be');
 });
+
+test('a widened page: a screen point maps to the same units wherever its new paper went, so ink keeps its place', () => {
+  // widened 480 on the left and 480 on the right: the canvas spans [-480, 1480] units over 980 px at x = 10
+  const rect = { left: 10, top: 0, width: 980, height: 360 };
+  const [x0] = toUnits(10, 0, rect, 720, 1960, -480);
+  const [x1] = toUnits(990, 0, rect, 720, 1960, -480);
+  assert.equal(x0, -480);
+  assert.equal(x1, 1480);
+  // the old page's left edge (unit 0) sits 480 units in, wherever the view is
+  const [zero] = toUnits(10 + (480 / 1960) * 980, 0, rect, 720, 1960, -480);
+  assert.ok(Math.abs(zero) < 1e-9);
+});
